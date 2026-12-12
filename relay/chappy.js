@@ -283,6 +283,34 @@
     return null;
   }
 
+
+  function commandChoice(message,pending=false){
+    const t=message.normalize('NFKC').replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ)/ig,'').replace(/[\s、。,.:：!！?？「」]/g,'').toLowerCase();
+    if(/^(?:コマンド|command)(?:は)?(?:あり|有り|有|オン|on|使用する|使って|使う)(?:で|にして|でお願い|お願いします|にする)?$/.test(t))return true;
+    if(/^(?:コマンド|command)(?:は)?(?:なし|無し|無|オフ|off|使用しない|使わない|使わないで)(?:で|にして|でお願い|お願いします|にする)?$/.test(t))return false;
+    if(pending&&/^(?:あり|有り|有|はい|yes|on)(?:で|お願いします|でお願い)?$/.test(t))return true;
+    if(pending&&/^(?:なし|無し|無|いいえ|no|off)(?:で|お願いします|でお願い)?$/.test(t))return false;
+    return null;
+  }
+  const commandBlocks={1:'stone',3:'dirt',4:'cobblestone',5:'planks',24:'sandstone',35:'wool',45:'brick_block',48:'mossy_cobblestone',98:'stonebrick',112:'nether_brick',159:'stained_hardened_clay',172:'hardened_clay'};
+  function jobMaterial(kind,message){
+    if(kind==='flatten')return 3;
+    if(/石レンガ/.test(message))return 98;
+    if(/レンガ/.test(message))return 45;
+    if(/砂岩/.test(message))return 24;
+    if(/丸石/.test(message))return 4;
+    if(/石で|石の/.test(message))return 1;
+    if(/木|板材/.test(message))return 5;
+    return kind==='platform'?4:5;
+  }
+  function workCommand(task,material){
+    if(![task.x,task.y,task.z].every(Number.isSafeInteger)||Math.abs(task.x)>30000000||Math.abs(task.z)>30000000||task.y<1||task.y>255)return null;
+    const loc=[task.x,task.y,task.z].join(' ');
+    if(task.op==='dig')return '/setblock '+loc+' minecraft:air 0 destroy';
+    if(task.op==='place'&&commandBlocks[material])return '/setblock '+loc+' minecraft:'+commandBlocks[material]+' 0 keep';
+    return null;
+  }
+
   function plain(c){if(typeof c==='string')return c;if(Array.isArray(c))return c.map(plain).join('');if(!c||typeof c!=='object')return '';
     return String(c.text||'')+(c.extra?plain(c.extra):'');}
   function playerChat(raw){
@@ -320,6 +348,7 @@
       this.position=null;this.health=20;this.food=20;this.path=[];this.lastPlan=0;this.lastSay=0;
       this.serial=Promise.resolve();this.pendingBytes=0;this.sentLogin=false;
       this.inventory=Array(45).fill(null);this.heldSlot=0;this.job=null;this.workAction=null;
+      this.commands=null;this.promptSent=false;this.lastWorkNotice=0;
     }
     show(text){this.update(text,this.state);}
     start(){
@@ -403,7 +432,7 @@
         case 0x01:
           this.entityId=r.i32();this.gameMode=r.u8();this.dimension=r.i8();
           this.send(packet(0x15,str('ja_JP'),4,0,1,127));break;
-        case 0x02:{const m=playerChat(r.string());if(m)this.chat(m);break;}
+        case 0x02:{const raw=r.string(),m=playerChat(raw);if(m)this.chat(m);else this.systemChat(raw);break;}
         case 0x06:
           this.health=r.f32();this.food=r.vint();if(this.health<=0){this.pauseWork('死亡したので作業を一時停止');this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
         case 0x07:this.cancelWork();this.dimension=r.i32();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
@@ -411,8 +440,8 @@
           const p={x:r.f64(),y:r.f64(),z:r.f64(),yaw:r.f32(),pitch:r.f32()},f=r.u8(),old=this.position||{x:0,y:0,z:0,yaw:0,pitch:0};
           for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(f&(1<<i))p[k]+=old[k];
           this.position=p;this.path=[];this.send(posPacket(p,false));
-          if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ ゲーム内で「チャッピー」と話しかけてね。');
-            this.say('こんにちは！ Chappyだよ。チャッピー、ついてきて、と言ってね。');this.timer=setInterval(()=>this.tick(),100);}
+          if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ ゲーム内チャットでコマンドあり／なしを選んでね。');
+            this.say('こんにちは！ Chappyだよ。コマンドあり・なし、どっちにする？「あり」か「なし」で答えてね。');this.promptSent=true;this.timer=setInterval(()=>this.tick(),100);}
           break;
         }
         case 0x0c:{const eid=r.vint(),uuid=r.uuid();this.entities.set(eid,{uuid,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
@@ -451,28 +480,198 @@
       if(this.state!=='playing'||Date.now()-this.lastSay<900)return;
       this.lastSay=Date.now();this.send(packet(1,str([...message].slice(0,95).join(''))));
     }
+
+    ownerEntity(){
+      if(this.owner)for(const e of this.entities.values())if(e.uuid&&this.players.get(e.uuid)?.toLowerCase()===this.owner.toLowerCase())return e;
+      return null;
+    }
+    systemChat(raw){
+      // Command failure messages come from server, not another player's chat.
+      if(!this.workAction||this.workAction.phase!=='command')return;
+      let c;try{c=JSON.parse(raw);}catch{return;}
+      if(/commands\.generic\.permission|commands\.generic\.notFound|commands\.generic\.usage/.test(c?.translate||'')){
+        this.pauseWork('コマンドを使う権限がないみたい。許可されていなければ「コマンドなし」で続けられるよ。');
+      }
+    }
+    command(text){
+      if(this.commands!==true||!this.owner||this.state!=='playing'||!/^\/setblock [-0-9]+ [-0-9]+ [-0-9]+ minecraft:[a-z_]+ 0 (?:keep|destroy)$/.test(text))return false;
+      this.send(packet(1,str(text)));return true;
+    }
+    selectSlot(index){
+      if(index<0||index>8)return false;
+      if(this.heldSlot!==index){this.send(packet(9,int16(index)));this.heldSlot=index;}
+      return true;
+    }
+    cancelAction(){
+      const a=this.workAction;
+      if(a&&a.phase==='dig')this.send(digPacket(1,a.task,a.face));
+      this.workAction=null;this.path=[];this.lastPlan=0;
+    }
+    cancelWork(){
+      this.cancelAction();this.job=null;if(this.mode==='work')this.mode='stay';
+    }
+    pauseWork(reason){
+      this.cancelAction();
+      if(this.job)this.job.paused=true;
+      this.mode='stay';this.show('作業一時停止：'+reason);this.say(reason);
+    }
+    workStatus(){
+      const j=this.job;
+      return j?j.label+'：'+j.done+'/'+j.total+' 完了・残り'+j.tasks.length+'・見送り'+j.skipped+(j.paused?'（一時停止中）':'（作業中）'):'今は作業していないよ。';
+    }
+    startWork(kind,message){
+      const center=this.ownerEntity();
+      if(!center||dist(this.position,center)>18){this.say('作業する場所の近くで会おう。あなたの足元が分かってから始めるね。');return;}
+      const j=makeJob(this.world,kind,center,workSize(message),message);
+      if(j.error){this.say(j.error);return;}
+      if(!j.total){this.say('この近くには作業対象がないよ。'+(j.skipped?'危険なブロックはそのままにしたよ。':''));return;}
+      this.cancelWork();this.job=j;this.job.material=jobMaterial(kind,message);this.mode='work';this.lastPlan=0;
+      this.show(this.workStatus());this.say(j.label+'を始めるよ。'+j.total+'ブロック、'+(this.commands?'コマンドあり。':'普通の道具と材料で作業するね。'));
+    }
+    finishTask(ok,reason=''){
+      const j=this.job;if(!j||!j.tasks.length)return;
+      this.cancelAction();j.tasks.shift();if(ok)j.done++;else j.skipped++;
+      if(!j.tasks.length){
+        this.mode='stay';j.paused=true;
+        this.say(j.label+'終了！ '+j.done+'/'+j.total+' 完了。'+(j.skipped?'見送り '+j.skipped+'個。':'全部できたよ。'));
+        this.show(this.workStatus());return;
+      }
+      if(Date.now()-this.lastWorkNotice>15000){this.lastWorkNotice=Date.now();this.show(this.workStatus());if(j.done)this.say(this.workStatus());}
+    }
+    movePath(){
+      const p=this.position,next=this.path[0];if(!next)return false;
+      const dx=next.x-p.x,dz=next.z-p.z,d=Math.hypot(dx,dz),step=Math.min(.23,d);
+      if(d<.06){this.path.shift();return true;}
+      const x=p.x+dx*step/d,z=p.z+dz*step/d,y=Math.round(p.y);
+      if(this.world.stand(Math.floor(x),y,Math.floor(z))&&this.world.stand(Math.floor(next.x),y,Math.floor(next.z))&&[-.29,.29].every(a=>[-.29,.29].every(b=>this.world.stand(Math.floor(x+a),y,Math.floor(z+b))))){
+        p.x=x;p.z=z;p.yaw=Math.atan2(-dx,dz)*180/Math.PI;p.pitch=0;
+        if(d<=.23)this.path.shift();return true;
+      }
+      this.path=[];return false;
+    }
+    occupied(task){
+      for(const e of [this.position,...this.entities.values()]){
+        if(!e)continue;
+        // Only living entities and players are relevant to placement safety;
+        // treating other nearby entities conservatively is also safe.
+        if(e.x+.3>task.x&&e.x-.3<task.x+1&&e.z+.3>task.z&&e.z-.3<task.z+1&&e.y+1.8>task.y&&e.y<task.y+1)return true;
+      }
+      return false;
+    }
+    supportInUse(task){
+      for(const e of [this.position,...this.entities.values()]){
+        if(!e)continue;
+        if(e.x+.3>task.x&&e.x-.3<task.x+1&&e.z+.3>task.z&&e.z-.3<task.z+1&&e.y>=task.y+.8&&e.y<=task.y+1.6)return true;
+      }
+      return false;
+    }
+    faceTask(to){
+      const p=this.position,e=eye(p),dx=to.x-e.x,dy=to.y-e.y,dz=to.z-e.z;
+      p.yaw=Math.atan2(-dx,dz)*180/Math.PI;p.pitch=-Math.atan2(dy,Math.hypot(dx,dz))*180/Math.PI;
+      this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));
+    }
+    workTick(){
+      const j=this.job,p=this.position,now=Date.now();if(!j||j.paused||!j.tasks.length){this.mode='stay';return;}
+      const task=j.tasks[0],current=this.world.block(task.x,task.y,task.z),a=this.workAction;
+      if(current<0){this.pauseWork('作業場所の地形が見えなくなったよ。近くへ戻ってから「再開」と言ってね。');return;}
+      // A task only counts as performed after the server has reported the
+      // actual resulting block, never merely after sending a packet.
+      const done=task.op==='dig'?current===0:(a&&a.material!=null&&current===a.material);
+      if(done){this.finishTask(!!a);return;}
+      if(current!==task.expected){this.finishTask(false,'別のブロックに変わった');return;}
+      if(task.op==='place'&&this.occupied(task)||task.op==='dig'&&this.supportInUse(task)){
+        this.cancelAction();
+        if(!task.blockedSince)task.blockedSince=now;
+        if(now-task.blockedSince>12000)this.finishTask(false,'足元・人のいる場所');
+        return;
+      }
+      task.blockedSince=0;
+      if(a){
+        if(a.phase==='dig'){
+          if(!interaction(this.world,p,task)){this.cancelAction();return;}
+          if(now>=a.finishAt){this.send(digPacket(2,task,a.face));a.phase='await';a.deadline=now+2200;}
+          else if(now-(a.lastSwing||0)>450){this.send(packet(0x0a));a.lastSwing=now;}
+        }else if(now>=a.deadline){
+          if(a.phase==='command'){
+            this.pauseWork('コマンドでブロックが変化しなかったよ。権限を確認するか「コマンドなし」にしてね。');return;
+          }
+          this.cancelAction();
+          if(++task.attempts>=2)this.finishTask(false,'ゲーム側が変更を拒否');
+        }
+        return;
+      }
+      if(this.commands===true){
+        const cmd=workCommand(task,j.material);
+        if(!cmd){this.finishTask(false,'対象外');return;}
+        if(now-(this.lastCommand||0)<700)return;
+        this.workAction={task,phase:'command',material:task.op==='place'?j.material:null,deadline:now+4000};
+        if(!this.command(cmd)){this.pauseWork('コマンドは許可されていないよ。');return;}
+        this.lastCommand=now;return;
+      }
+      const interactionPoint=interaction(this.world,p,task);
+      if(!interactionPoint){
+        if(now-this.lastPlan>900){this.lastPlan=now;this.path=workRoute(this.world,p,task);}
+        if(this.movePath()){task.unreachableSince=0;return;}
+        if(!task.unreachableSince)task.unreachableSince=now;
+        if(now-task.unreachableSince>7000)this.finishTask(false,'安全な道がない');
+        return;
+      }
+      task.unreachableSince=0;this.path=[];
+      const item=task.op==='place'?materialFor(this.inventory,j.kind):toolFor(this.inventory,current);
+      if(!item){this.pauseWork(task.op==='place'?'材料がないよ。Chappyに建材を渡して、ホットバーに入れてから「再開」と言ってね。':'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
+      this.selectSlot(item.index);this.faceTask(interactionPoint.to);
+      if(task.op==='dig'){
+        this.send(packet(0x0a));this.send(digPacket(0,task,interactionPoint.face));
+        this.workAction={task,phase:'dig',face:interactionPoint.face,finishAt:now+item.time,lastSwing:now};
+      }else{
+        this.workAction={task,phase:'await',material:item.slot.id,deadline:now+2200};
+        this.send(packet(0x0a));this.send(placePacket(interactionPoint.block,interactionPoint.face,item.slot));
+      }
+    }
     chat({name,message}){
-      if(name.toLowerCase()==='chappy'||!/(?:chappy|チャッピー|ちゃっぴー)/i.test(message))return;
+      if(name.toLowerCase()==='chappy')return;
+      const isOwner=!!this.owner&&name.toLowerCase()===this.owner.toLowerCase();
+      const choice=commandChoice(message,this.commands===null);
+      if(choice!==null&&isOwner){
+        this.commands=choice;
+        this.cancelAction();
+        if(this.job&&this.job.tasks.length){this.job.paused=true;this.mode='stay';}
+        this.say(choice?'コマンドありにしたよ。使える権限の範囲で作業するね。':'コマンドなし！ 自分で道具を使って作業するね。');
+        this.show((choice?'コマンドあり':'コマンドなし')+'・指示待ち'+(this.job&&this.job.tasks.length?'（再開で続行）':''));
+        return;
+      }
+      if(!/(?:chappy|チャッピー|ちゃっぴー)/i.test(message))return;
+      if(this.commands===null){this.say(this.owner+'、まず「コマンドあり」か「コマンドなし」を選んでね。');return;}
       const action=intent(message);
-      if(['follow','stay','guard'].includes(action)){
-        if(this.owner&&this.owner.toLowerCase()!==name.toLowerCase()){this.say('操作は '+this.owner+' にお願いしてね。');return;}
-        if(!this.owner)this.owner=name;
+      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine'].includes(action)){
+        if(!isOwner){this.say('操作は '+this.owner+' にお願いしてね。');return;}
+        if(['flatten','house','platform','wood','mine'].includes(action)){this.startWork(action,message);return;}
+        if(action==='resume'){
+          if(!this.job||!this.job.tasks.length){this.say('再開できる作業はないよ。');return;}
+          this.job.paused=false;this.mode='work';this.lastPlan=0;this.say('作業を再開するね。');this.show(this.workStatus());return;
+        }
+        if(this.job&&this.job.tasks.length){this.cancelAction();this.job.paused=true;}
         this.mode=action;this.path=[];
-        const reply={follow:'了解！安全に歩ける道を探してついていくね。',stay:'ここで待つね。',guard:'近くの敵から守るよ。危ない時は知らせるね。'};
+        const reply={follow:'了解！安全に歩ける道を探してついていくね。',stay:'ここで待つね。作業は一時停止したよ。',guard:'近くの敵から守るよ。危ない時は知らせるね。'};
         this.say(reply[action]);this.show('参加中・'+({follow:'追従',stay:'待機',guard:'護衛'}[action])+' / '+this.owner);return;
       }
-      if(action==='status')this.say('体力 '+Math.round(this.health)+'/20、満腹度 '+this.food+'/20。'+({stay:'待機中。',follow:'追従中。',guard:'護衛中。'}[this.mode]||''));
+      if(action==='jobstatus')this.say(this.workStatus());
+      else if(action==='status')this.say('体力 '+Math.round(this.health)+'/20、満腹度 '+this.food+'/20。'+({stay:'待機中。',follow:'追従中。',guard:'護衛中。',work:'作業中。'}[this.mode]||''));
       else if(action==='coords'&&this.position)this.say('今いる場所は '+[this.position.x,this.position.y,this.position.z].map(Math.floor).join(', ')+' だよ。');
       else if(action==='thanks')this.say('どういたしまして！一緒に遊ぼう。');
       else if(action==='hello')this.say('やっほー、'+name+'！ 何しようか？');
-      else if(action==='unavailable')this.say('採掘や建築はまだできないよ。ついていく・待つ・護衛なら任せて。');
-      else this.say('「ついてきて」「待って」「守って」「体力」「座標」なら分かるよ！');
+      else if(action==='unavailable')this.say('今は家・整地・足場・木材集め・採掘ならできるよ。クラフトやアイテム渡しはまだ未対応。');
+      else this.say('「ついてきて」「守って」「整地」「家を建てて」「木を集めて」「採掘」「作業の進捗」などを頼んでね。');
     }
     tick(){
       if(this.ended||this.state!=='playing'||!this.position||this.health<=0)return;
       const p=this.position;
-      let target;
-      if(this.owner){for(const e of this.entities.values())if(e.uuid&&this.players.get(e.uuid)?.toLowerCase()===this.owner.toLowerCase()){target=e;break;}}
+      if(this.commands===null){this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;}
+      if(this.mode==='work'){
+        if(this.health<=6||this.food<=3)this.pauseWork('体力か満腹度が少ないので作業を休むね。');else this.workTick();
+        this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;
+      }
+      let target=this.ownerEntity();
       const hostile=new Set([51,52,54,55,57,59,60,61,62,65,66,67,68]);
       if(this.mode==='guard'){
         let closest=null,d=Infinity,creeper=false;
@@ -503,12 +702,12 @@
       this.send(posPacket(p,grounded));
     }
     stop(message='Chappyが退出しました'){
-      if(this.ended)return;this.ended=true;this.state='closed';clearTimeout(this.timeout);clearInterval(this.timer);
+      if(this.ended)return;this.cancelAction();this.ended=true;this.state='closed';clearTimeout(this.timeout);clearInterval(this.timer);
       try{this.dc?.close();}catch{}try{this.pc?.close();}catch{}try{this.signal?.close();}catch{}
       this.world.clear();this.entities.clear();this.players.clear();this.show(message);
     }
   }
-  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion};return;}
+  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion,commandChoice,makeJob,workSize,workCommand,jobMaterial,readSlot,blockPos,digPacket,placePacket,interaction,workRoute,toolFor,materialFor};return;}
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
@@ -524,19 +723,19 @@
     panel.style.cssText='width:min(285px,80vw);background:#142536f5;border:1px solid #80d6bb;border-radius:14px;margin-top:7px;padding:13px;box-sizing:border-box;';
     const title=document.createElement('strong');title.textContent='Chappy — 仲間AI（試作）';panel.append(title);
     const description=document.createElement('p');description.textContent='無料・端末内AI。共有中のワールドに1人のプレイヤーとして参加します。';description.style.cssText='font-size:12px;line-height:1.5;';panel.append(description);
-    owner=document.createElement('input');owner.placeholder='操作する人の名前（任意）';owner.maxLength=16;
+    owner=document.createElement('input');owner.placeholder='ホストのゲーム内名前（必須）';owner.maxLength=16;
     owner.style.cssText='box-sizing:border-box;width:100%;padding:9px;border-radius:6px;border:1px solid #64748b;background:#0c1825;color:white;font:16px system-ui;';
     panel.append(owner);
     launch=document.createElement('button');launch.textContent='AIを呼ぶ';launch.style.cssText='margin-top:9px;width:100%;padding:10px;border:0;border-radius:8px;background:#83e8c2;color:#10342d;font-weight:bold;';
     panel.append(launch);
-    status=document.createElement('p');status.textContent='ゲーム内チャットで「チャッピー ついてきて」';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
+    status=document.createElement('p');status.textContent='参加するとゲーム内チャットでコマンドあり／なしを選びます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
     root.append(panel);document.body.append(root);
     for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','keydown','keyup','wheel','click'])root.addEventListener(event,e=>e.stopPropagation());
     button.onclick=()=>{panel.hidden=!panel.hidden;};
     launch.onclick=()=>{
       if(bot&&!bot.ended){bot.stop();return;}
       if(!hosted){renderStatus('先に Invite で共有ワールドを開いてね。');return;}
-      const name=owner.value.trim();if(name&&!/^[A-Za-z0-9_]{1,16}$/.test(name)){renderStatus('ゲーム内の英数字の名前を入れてね。');return;}
+      const name=owner.value.trim();if(!/^[A-Za-z0-9_]{1,16}$/.test(name)){renderStatus('ホストのゲーム内名前を入れてね。');return;}
       bot=new Companion(hosted.code,name,renderStatus);try{bot.start();panel.hidden=true;}catch(err){bot.stop('接続を開始できません: '+err.message);}
     };
   }
