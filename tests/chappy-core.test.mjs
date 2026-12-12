@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../relay/chappy.js';
@@ -158,4 +160,13 @@ test('Building requests reject unsupported sizes, negations and information-only
   const j=c.makeJob(w,'house',center,7,'窓付きの豪華な家');
   assert.ok(j.total>80);assert.ok(j.tasks.some(t=>t.material===17));
   assert.ok(j.tasks.some(t=>t.y===68));
+});
+
+test('Normal play leaves WebSocket and all companion state completely untouched',()=>{
+  const source=readFileSync(new URL('../relay/chappy.js',import.meta.url),'utf8');
+  for(const search of ['', '?chappy=0', '?foo=1']){
+    const window={};
+    Object.defineProperty(window,'WebSocket',{get(){throw Error('Normal mode touched WebSocket');},set(){throw Error('Normal mode changed WebSocket');}});
+    runInNewContext(source,{window,location:{pathname:'/play/',search},URLSearchParams});
+  }
 });
