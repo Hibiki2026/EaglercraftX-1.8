@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
-import {WebSocketServer} from 'ws';
+import {WebSocket, WebSocketServer} from 'ws';
 import {Lobby} from './protocol.mjs';
 
 const port = Number(process.env.PORT || 8111);
@@ -18,12 +18,32 @@ function page(path) {
   return {raw, gzip:gzipSync(raw, {level: 2}), etag:'W/"' + digest + '"'};
 }
 const files = new Map([['/',page('dist/index.html')], ['/play/',page('dist/play/index.html')]]);
+const checks = {local:'pending', public:'pending'};
+function probe(url) {
+  return new Promise(resolve => {
+    let client, finished = false;
+    const timer = setTimeout(() => finish('timeout'), 12000);
+    function finish(result) {
+      if (finished) return;
+      finished = true; clearTimeout(timer);
+      client?.terminate();
+      resolve(result);
+    }
+    try {
+      client = new WebSocket(url, {origin, handshakeTimeout:10000});
+      client.on('open', () => client.send(Buffer.from([0,3,1,0])));
+      client.on('message', data => finish(data[0] === 0x69 && data[1] === 1 ? 'ok' : 'bad-response'));
+      client.on('error', err => finish(err.code || err.message));
+      client.on('close', code => finish('closed-' + code));
+    } catch (err) { finish(err.message); }
+  });
+}
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
   if (path === '/relay-health') {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
-    return res.end(JSON.stringify({ok:true, protocol:1, path:'/relay/', sockets:lobby.sockets.size}));
+    return res.end(JSON.stringify({ok:true, protocol:1, path:'/relay/', sockets:lobby.sockets.size, checks}));
   }
   if (path === '/play') return res.writeHead(308, {Location:'/play/'}).end();
   if (!files.has(path) || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404).end();
@@ -73,4 +93,12 @@ setInterval(() => {
     }
   }
 }, 30000).unref();
-server.listen(port, host, () => console.log('Hibiki Relay', origin));
+server.listen(port, host, async () => {
+  console.log('Hibiki Relay', origin);
+  checks.local = await probe('ws://127.0.0.1:' + port + '/relay/');
+  console.log('Relay local self-test:', checks.local);
+  if (onRender) {
+    checks.public = await probe(origin.replace(/^http/, 'ws') + '/relay/');
+    console.log('Relay public self-test:', checks.public);
+  }
+});
