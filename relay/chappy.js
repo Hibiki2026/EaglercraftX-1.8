@@ -450,10 +450,10 @@
     if(/木を|木材|原木|伐採|木集|木.*(?:切|伐|取|集)|wood|chop/i.test(s))return 'wood';
     if(/採掘|掘って|鉱石|石を|丸石|ダイヤ|鉄を|mine/i.test(s))return 'mine';
     if(/守って|護衛|助けて|戦って|guard|protect/i.test(s))return 'guard';
+    if(/上を向|顔.*上げ|こっち.*見|こっち向|こちら.*向|顔.*見|look/i.test(s))return 'look';
     if(/ついて|こっち|おいで|一緒に|集合|来て|きて|追従|follow|come/i.test(s))return 'follow';
     if(/体力|お腹|空腹|元気|health|status|状況/i.test(s))return 'status';
     if(/座標|どこ|位置|coords/i.test(s))return 'coords';
-    if(/上を向|顔.*上げ|こっち.*見|こっち向|こちら.*向|顔.*見|look/i.test(s))return 'look';
     if(/ありがとう|サンキュー|thanks/i.test(s))return 'thanks';
     if(/こんにちは|こんばんは|おはよう|やっほ|よろしく|hello|^hi$/i.test(s)||!s)return 'hello';
     if(/集め|建て|クラフト|作って|渡して/i.test(s))return 'unavailable';
@@ -565,7 +565,7 @@
           this.position=p;this.path=[];this.send(posPacket(p,false));
           // Keep the spawn position acknowledgement exact, then lift the head.
           p.pitch=0;this.aimAt(this.ownerEntity(),true);
-          if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ ゲーム内チャットでコマンドあり／なしを選んでね。');
+          if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ 操作する人：'+this.owner+'。ゲーム内であり／なしを選んでね。');
             this.say('こんにちは！ Chappyだよ。コマンドあり・なし、どっちにする？「あり」か「なし」で答えてね。');this.promptSent=true;this.lastPromptAt=Date.now();this.timer=setInterval(()=>{try{this.tick();}catch(err){this.stop('Chappyだけ停止しました：'+(err?.message||'内部エラー'));}},100);}
           break;
         }
@@ -984,6 +984,7 @@
       }
       const action=intent(message);
       if(this.commands===null){
+        if(isOwner&&action==='stay'){this.pendingRequest=null;this.say('お願いを取り消したよ。準備ができたらあり・なしを選んでね。');return;}
         if(isOwner&&['follow','guard','resume','flatten','house','platform','wood','mine','autoOn','craft'].includes(action)){
           this.pendingRequest={name,message};this.say('お願いは覚えたよ！ 最初に「あり」か「なし」と答えてね。選んだらすぐ始めるよ。');
         }else this.say(this.owner+'、まず「コマンドあり」か「コマンドなし」を選んでね。');
@@ -1100,7 +1101,7 @@
     panel.append(owner);
     launch=document.createElement('button');launch.textContent='チャッピーを呼ぶ';launch.style.cssText='margin-top:9px;width:100%;padding:10px;border:0;border-radius:8px;background:#83e8c2;color:#10342d;font-weight:bold;';
     panel.append(launch);
-    status=document.createElement('p');status.textContent='参加後、チャットで「あり」「なし」。その後「チャッピー 自立して」や「チャッピー 家を建てて」で指示できます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
+    status=document.createElement('p');status.textContent='参加後、チャットで「あり」「なし」。入力したホストの名前で「自立して」「家を建てて」などを頼めます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
     root.append(panel);document.body.append(root);
     for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','keydown','keyup','wheel','click'])root.addEventListener(event,e=>e.stopPropagation());
     button.onclick=()=>{panel.hidden=!panel.hidden;};
