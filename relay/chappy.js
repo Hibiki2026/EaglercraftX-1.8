@@ -52,7 +52,7 @@
     clear(){this.chunks.clear();}
     load(x,z,mask,data,whole){
       const k=key(x,z);if(whole&&mask===0){this.chunks.delete(k);return;}
-      const sections=whole?new Map():(this.chunks.get(k)||new Map());
+      const sections=whole?new Map():(this.chunks.get(k)||new Map());if(whole)sections.complete=true;
       let offset=0;const v=new DataView(data.buffer,data.byteOffset,data.byteLength);
       for(let sy=0;sy<16;sy++)if(mask&(1<<sy)){
         if(offset+8192>data.length)throw Error('bad chunk');
@@ -65,11 +65,11 @@
     block(x,y,z){
       if(y<0||y>255)return -1;
       const c=this.chunks.get(key(x>>4,z>>4));if(!c)return -1;
-      const a=c.get(y>>4);return a?a[((y&15)<<8)|((z&15)<<4)|(x&15)]>>4:0;
+      const a=c.get(y>>4);return a?a[((y&15)<<8)|((z&15)<<4)|(x&15)]>>4:c.complete?0:-1;
     }
     change(x,y,z,state){
       const c=this.chunks.get(key(x>>4,z>>4));if(!c||y<0||y>255)return;
-      let a=c.get(y>>4);if(!a){a=new Uint16Array(4096);c.set(y>>4,a);}
+      let a=c.get(y>>4);if(!a){if(!c.complete)return;a=new Uint16Array(4096);c.set(y>>4,a);}
       a[((y&15)<<8)|((z&15)<<4)|(x&15)]=state;
     }
     stand(x,y,z){
@@ -99,6 +99,190 @@
     const result=[];while(best.parent){result.push({x:best.x+.5,y,z:best.z+.5});best=best.parent;}
     return result.reverse();
   }
+
+  // All jobs operate on actual received blocks and inventory, with no commands,
+  // creative-slot packets, fabricated resources or edits to the host's save.
+  const faces=[[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,0,0],[1,0,0]];
+  const materials=new Set([1,3,4,5,24,35,45,48,98,112,159,172]);
+  const natural=new Set([1,2,3,12,13,18,31,32,37,38,39,40,78,161]);
+  const ores=new Set([14,15,16,21,56,73,74,129,153]);
+  const logs=new Set([17,162]);
+  const oreNames={14:'金',15:'鉄',16:'石炭',21:'ラピスラズリ',56:'ダイヤ',73:'レッドストーン',74:'レッドストーン',129:'エメラルド',153:'ネザークォーツ'};
+  const pickaxes=new Map([[270,1],[274,2],[257,3],[278,4],[285,1]]);
+  const axes=new Set([271,275,258,279,286]),shovels=new Set([269,273,256,277,284]);
+  function int16(n){return Uint8Array.of(n>>8&255,n&255);}
+  function blockPos(x,y,z){
+    const b=new ArrayBuffer(8),v=new DataView(b);
+    v.setUint32(0,((x&0x3ffffff)<<6)|((y&4095)>>6));
+    v.setUint32(4,((y&63)<<26)|(z&0x3ffffff));
+    return new Uint8Array(b);
+  }
+  function digPacket(status,p,face){return packet(7,vi(status),blockPos(p.x,p.y,p.z),face);}
+  function placePacket(p,face,slot){
+    const hit=faces[face].map(d=>d===1?16:d===-1?0:8);
+    return packet(8,blockPos(p.x,p.y,p.z),face,slot.raw,...hit);
+  }
+  // Slot format uses ordinary uncompressed NBT. Bound both nesting and array
+  // counts, and preserve original bytes when sending a real held block.
+  function readNBT(r,type,depth=0){
+    if(depth>32)throw Error('NBT nesting');
+    const length=()=>{const n=r.i32();if(n<0||n>1048576)throw Error('NBT count');return n;};
+    switch(type){
+      case 0:return;
+      case 1:r.take(1);return;case 2:r.take(2);return;case 3:case 5:r.take(4);return;case 4:case 6:r.take(8);return;
+      case 7:r.take(length());return;case 8:r.take(r.u16());return;
+      case 9:{const t=r.u8(),n=length();if(t===0&&n)throw Error('NBT end list');for(let i=0;i<n;i++)readNBT(r,t,depth+1);return;}
+      case 10:{for(let i=0;i<65536;i++){const t=r.u8();if(!t)return;r.take(r.u16());readNBT(r,t,depth+1);}throw Error('NBT tags');}
+      case 11:r.take(length()*4);return;
+      case 12:r.take(length()*8);return;
+      default:throw Error('NBT tag');
+    }
+  }
+  function readSlot(r){
+    const start=r.i,id=r.u16();if(id===65535)return null;
+    const count=r.u8(),damage=r.u16(),t=r.u8();
+    if(t){r.take(r.u16());readNBT(r,t);}
+    return {id,count,damage,raw:r.b.slice(start,r.i)};
+  }
+  function workSize(message){
+    const m=message.match(/([357])\s*[xX×＊*]\s*\1/);return m?Number(m[1]):5;
+  }
+  function makeJob(world,kind,center,size=5,message=''){
+    const x=Math.floor(center.x),y=Math.round(center.y),z=Math.floor(center.z);
+    if(y<2||y>250)return {error:'この高さでは安全に作業できないよ。'};
+    const tasks=[],r=(size-1)/2,skip={count:0};
+    const add=(op,bx,by,bz,expected,group=0)=>{
+      tasks.push({op,x:bx,y:by,z:bz,expected,group,attempts:0});
+    };
+    if(kind==='flatten'){
+      // Only remove natural blocks above the selected level. Never excavate
+      // the supporting floor, water/lava, containers, machines or structures.
+      for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+        const bx=x+dx,bz=z+dz;
+        for(let by=y+1;by>=y;by--){
+          const id=world.block(bx,by,bz);
+          if(id<0)return {error:'地形を読み込めていないよ。近くまで来てから頼んでね。'};
+          if(id===0)continue;
+          if(natural.has(id))add('dig',bx,by,bz,id,0);else skip.count++;
+        }
+        const ground=world.block(bx,y-1,bz),below=world.block(bx,y-2,bz);
+        if(ground<0||below<0)return {error:'足元の地形がまだ読み込めていないよ。'};
+        if(ground===0&&floorBlocks.has(below))add('place',bx,y-1,bz,0,1);
+        else if(!floorBlocks.has(ground))skip.count++;
+      }
+    }else if(kind==='house'||kind==='platform'){
+      // Construct without destroying anything. Keep a two-block doorway and
+      // the floor walkable. Build the roof from its supported perimeter inward.
+      if(kind==='house'){
+        for(let h=0;h<2;h++)for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          if(Math.abs(dx)!==r&&Math.abs(dz)!==r)continue;
+          if(dx===0&&dz===r)continue;
+          const bx=x+dx,bz=z+dz,by=y+h,id=world.block(bx,by,bz);
+          if(id<0||world.block(bx,y-1,bz)<0)return {error:'地形を読み込みきっていないよ。'};
+          if(!floorBlocks.has(world.block(bx,y-1,bz)))return {error:'家を建てる場所の足元を先に整地してね。'};
+          if(id===0)add('place',bx,by,bz,0,h);
+          else if(!floorBlocks.has(id))skip.count++;
+        }
+        for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          const id=world.block(x+dx,y+2,z+dz);
+          if(id<0)return {error:'屋根の場所が読み込めていないよ。'};
+          if(id===0)add('place',x+dx,y+2,z+dz,0,2+r-Math.max(Math.abs(dx),Math.abs(dz)));
+          else if(!floorBlocks.has(id))skip.count++;
+        }
+      }else{
+        for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          const bx=x+dx,bz=z+dz,id=world.block(bx,y-1,bz);
+          if(id<0)return {error:'足元の地形がまだ読み込めていないよ。'};
+          if(id===0&&floorBlocks.has(world.block(bx,y-2,bz)))add('place',bx,y-1,bz,0);
+          else if(!floorBlocks.has(id))skip.count++;
+        }
+      }
+    }else if(kind==='wood'||kind==='mine'){
+      let allowed=kind==='wood'?logs:ores;
+      const selected=Object.entries(oreNames).filter(([,name])=>message.includes(name)).map(([id])=>Number(id));
+      if(kind==='mine'&&selected.length)allowed=new Set(selected);
+      else if(kind==='mine'&&/石を|丸石/.test(message))allowed=new Set([1,4]);
+      for(let dz=-4;dz<=4;dz++)for(let dx=-4;dx<=4;dx++)for(let by=y-1;by<=y+3;by++){
+        const bx=x+dx,bz=z+dz,id=world.block(bx,by,bz);
+        // Never dig the walking level away. Mine only blocks at/above feet.
+        if(by<y||!allowed.has(id))continue;
+        if(faces.some(d=>world.block(bx+d[0],by+d[1],bz+d[2])===0))add('dig',bx,by,bz,id);
+      }
+      tasks.sort((a,b)=>dist(a,center)-dist(b,center));
+      tasks.splice(kind==='wood'?12:8);
+    }
+    const label={flatten:'整地',house:'家の建築',platform:'足場の整備',wood:'木材集め',mine:'採掘'}[kind];
+    tasks.sort((a,b)=>a.group-b.group||dist(a,center)-dist(b,center));
+    return {kind,label,tasks,total:tasks.length,done:0,skipped:skip.count,size,center:{x,y,z},started:Date.now()};
+  }
+  const eye=p=>({x:p.x,y:p.y+1.62,z:p.z});
+  function lineClear(world,from,to){
+    const d=dist(from,to);if(d>4.25)return false;
+    const n=Math.max(1,Math.ceil(d*10));
+    for(let i=0;i<=n;i++){
+      const x=Math.floor(from.x+(to.x-from.x)*i/n),y=Math.floor(from.y+(to.y-from.y)*i/n),z=Math.floor(from.z+(to.z-from.z)*i/n);
+      if(!passBlocks.has(world.block(x,y,z)))return false;
+    }
+    return true;
+  }
+  function interaction(world,p,task){
+    const from=eye(p);
+    for(let face=0;face<6;face++){
+      const d=faces[face],block=task.op==='dig'?task:{x:task.x-d[0],y:task.y-d[1],z:task.z-d[2]};
+      if(task.op==='place'){
+        const id=world.block(block.x,block.y,block.z);
+        // No interacting with containers, doors or redstone machines.
+        if(!floorBlocks.has(id)||[23,25,47,58,61,62,84,123,124,137,158].includes(id))continue;
+      }
+      const to={x:block.x+.5+d[0]*.52,y:block.y+.5+d[1]*.52,z:block.z+.5+d[2]*.52};
+      if((from.x-to.x)*d[0]+(from.y-to.y)*d[1]+(from.z-to.z)*d[2]<0)continue;
+      if(lineClear(world,from,to))return {block,face,to};
+    }
+    return null;
+  }
+  function workRoute(world,p,task){
+    const x=Math.floor(p.x),z=Math.floor(p.z),y=Math.round(p.y);
+    if(Math.abs(p.y-y)>.12||!world.stand(x,y,z))return [];
+    const start={x,z,parent:null},queue=[start],seen=new Set([key(x,z)]);
+    for(let i=0;i<queue.length&&i<650;i++){
+      const cur=queue[i],position={x:cur.x+.5,y,z:cur.z+.5};
+      if(interaction(world,position,task)&&!(cur.x===task.x&&cur.z===task.z&&task.y>=y-1&&task.y<=y+1)){
+        const path=[];for(let a=cur;a.parent;a=a.parent)path.push({x:a.x+.5,y,z:a.z+.5});
+        return path.reverse();
+      }
+      for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const nx=cur.x+dx,nz=cur.z+dz,k=key(nx,nz);
+        if(Math.abs(nx-x)>16||Math.abs(nz-z)>16||seen.has(k)||!world.stand(nx,y,nz))continue;
+        seen.add(k);queue.push({x:nx,z:nz,parent:cur});
+      }
+    }
+    return [];
+  }
+  function requiredPick(id){return [56,14,73,74,129].includes(id)?3:[15,21].includes(id)?2:1;}
+  function toolFor(inventory,id){
+    const hot=inventory.slice(36,45);
+    let index=-1;
+    if(ores.has(id)||id===1||id===4){
+      const min=requiredPick(id);
+      index=hot.findIndex(s=>s&&pickaxes.get(s.id)>=min);
+      if(index<0)return null;
+      return {index,time:Math.max(600,(id===1||id===4?1800:3500)/pickaxes.get(hot[index].id)+350)};
+    }
+    const set=logs.has(id)?axes:shovels;
+    index=hot.findIndex(s=>s&&set.has(s.id));
+    if(index<0)index=hot.findIndex(s=>!s);
+    if(index<0)index=0;
+    return {index,time:logs.has(id)?(hot[index]&&axes.has(hot[index].id)?2200:3600):[2,3,12,13].includes(id)?1100:750};
+  }
+  function materialFor(inventory,kind){
+    const preference=kind==='flatten'||kind==='platform'?[3,4,1,5,24,45,98]:[5,4,45,98,1,24,35,112,159,172,48,3];
+    for(const id of preference){
+      const index=inventory.slice(36,45).findIndex(s=>s&&s.id===id&&s.count>0&&materials.has(s.id));
+      if(index>=0)return {index,slot:inventory[36+index]};
+    }
+    return null;
+  }
+
   function plain(c){if(typeof c==='string')return c;if(Array.isArray(c))return c.map(plain).join('');if(!c||typeof c!=='object')return '';
     return String(c.text||'')+(c.extra?plain(c.extra):'');}
   function playerChat(raw){
@@ -109,14 +293,21 @@
   }
   function intent(message){
     const s=message.replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ)[、,：:!！?？\s]*/ig,'').trim();
-    if(/待って|止ま|ついてこない|ストップ|stay|stop/i.test(s))return 'stay';
+    if(/待って|止ま|ついてこない|ストップ|中止|キャンセル|作業やめ|stay|stop/i.test(s))return 'stay';
+    if(/作業.*(状況|進捗|どう)|進捗|残り|job status/i.test(s))return 'jobstatus';
+    if(/再開|続けて|resume/i.test(s))return 'resume';
+    if(/整地|平らに|flatten/i.test(s))return 'flatten';
+    if(/家を|建築|小屋|家作|house|build/i.test(s))return 'house';
+    if(/足場|床|platform/i.test(s))return 'platform';
+    if(/木を|木材|原木|伐採|木集|wood|chop/i.test(s))return 'wood';
+    if(/採掘|掘って|鉱石|石を|丸石|ダイヤ|鉄を|mine/i.test(s))return 'mine';
     if(/守って|護衛|助けて|戦って|guard|protect/i.test(s))return 'guard';
     if(/ついて|こっち|おいで|一緒に|集合|follow|come/i.test(s))return 'follow';
     if(/体力|お腹|空腹|元気|health|status|状況/i.test(s))return 'status';
     if(/座標|どこ|位置|coords/i.test(s))return 'coords';
     if(/ありがとう|サンキュー|thanks/i.test(s))return 'thanks';
     if(/こんにちは|こんばんは|おはよう|やっほ|よろしく|hello|^hi$/i.test(s)||!s)return 'hello';
-    if(/掘って|集め|建て|建築|クラフト|木を|鉱石|作って|渡して/i.test(s))return 'unavailable';
+    if(/集め|建て|クラフト|作って|渡して/i.test(s))return 'unavailable';
     return 'help';
   }
   const testMode=typeof window==='undefined';
@@ -128,6 +319,7 @@
       this.world=new World();this.players=new Map();this.entities=new Map();this.fragments=[];
       this.position=null;this.health=20;this.food=20;this.path=[];this.lastPlan=0;this.lastSay=0;
       this.serial=Promise.resolve();this.pendingBytes=0;this.sentLogin=false;
+      this.inventory=Array(45).fill(null);this.heldSlot=0;this.job=null;this.workAction=null;
     }
     show(text){this.update(text,this.state);}
     start(){
@@ -213,8 +405,8 @@
           this.send(packet(0x15,str('ja_JP'),4,0,1,127));break;
         case 0x02:{const m=playerChat(r.string());if(m)this.chat(m);break;}
         case 0x06:
-          this.health=r.f32();this.food=r.vint();if(this.health<=0){this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
-        case 0x07:this.dimension=r.i32();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
+          this.health=r.f32();this.food=r.vint();if(this.health<=0){this.pauseWork('死亡したので作業を一時停止');this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
+        case 0x07:this.cancelWork();this.dimension=r.i32();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
         case 0x08:{
           const p={x:r.f64(),y:r.f64(),z:r.f64(),yaw:r.f32(),pitch:r.f32()},f=r.u8(),old=this.position||{x:0,y:0,z:0,yaw:0,pitch:0};
           for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(f&(1<<i))p[k]+=old[k];
@@ -238,6 +430,9 @@
             this.world.load(c.x,c.z,c.mask,r.take(count*(8192+2048+(sky?2048:0))+256),true);}
           break;
         }
+        case 0x09:this.heldSlot=r.u8();break;
+        case 0x2f:{const win=r.i8(),slot=r.u16(),item=readSlot(r);if(win===0&&slot<45)this.inventory[slot]=item;break;}
+        case 0x30:{const win=r.u8(),n=r.u16();if(n>1024)throw Error('inventory size');if(win===0){const inv=Array(45).fill(null);for(let i=0;i<n;i++){const item=readSlot(r);if(i<45)inv[i]=item;}this.inventory=inv;}break;}
         case 0x38:{
           const action=r.vint(),n=r.vint();if(n>1024)throw Error('player count');
           for(let i=0;i<n;i++){
