@@ -8,6 +8,7 @@ export function assemble(read) {
   }
   const scriptTag = body => '<script>' + body + '</script>';
   const styleTag = body => '<style>' + body + '</style>';
+  const theme = read('client/ui/theme.css');
   const launcherTag = body => '<script type="text/javascript">' + body + '</script>';
 
   // The checked-in offline distribution is the immutable signed engine input.
@@ -34,8 +35,10 @@ export function assemble(read) {
   play = replaceOnce(play, launcher[0], launcherTag(startup));
   play = replaceOnce(play, '</head>', '<script>\n' + read('client/network/transport.js') + '\n</script>\n</head>');
 
+  play = replaceOnce(play, '<title>EaglercraftX 1.8</title>', '<title>EaglercraftX 1.8 | LINK BASE GAMES</title>');
   const countdown = replaceOnce(read('client/ui/countdown.html'), '<!-- @countdown-styles -->',
-    styleTag(read('client/ui/countdown.css')));
+    '');
+  play = replaceOnce(play, '</head>', styleTag(theme + read('client/ui/countdown.css')) + '</head>');
   const original = play.match(/<div [^>]*id="launch_countdown_screen">[\s\S]*?<\/div>\s*(?=<\/body>)/);
   if (!original) throw new Error('Cannot find the offline countdown.');
   for (const id of ['launch_countdown_screen', 'gameWillLaunchIn', 'launchCountdownNumber',
@@ -52,7 +55,7 @@ export function assemble(read) {
     ['// @share\n', 'client/home/share.js'],
     ['// @storage\n', 'client/home/storage.js'],
   ]) homeJs = replaceOnce(homeJs, anchor, read(file));
-  let home = replaceOnce(read('client/ui/home.html'), '<!-- @home-styles -->', styleTag(read('client/ui/home.css')));
+  let home = replaceOnce(read('client/ui/home.html'), '<!-- @home-styles -->', styleTag(theme + read('client/ui/home.css')));
   home = replaceOnce(home, '<!-- @home-scripts -->', scriptTag(homeJs));
   return {home, play};
 }
