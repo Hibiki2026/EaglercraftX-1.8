@@ -5,6 +5,9 @@
  */
 (() => {
   'use strict';
+  // Ordinary play must not install any companion hooks or allocate resources.
+  // The host explicitly opens /play/?chappy=1 from the optional launcher.
+  if(typeof window!=='undefined' && (location.pathname!=='/play/' || new URLSearchParams(location.search).get('chappy')!=='1'))return;
   const enc=new TextEncoder(),dec=new TextDecoder();
   const bytes=(...parts)=>{
     const arr=parts.map(p=>typeof p==='number'?Uint8Array.of(p):new Uint8Array(p));
@@ -546,7 +549,7 @@
           for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(f&(1<<i))p[k]+=old[k];
           this.position=p;this.path=[];this.send(posPacket(p,false));
           if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ ゲーム内チャットでコマンドあり／なしを選んでね。');
-            this.say('こんにちは！ Chappyだよ。コマンドあり・なし、どっちにする？「あり」か「なし」で答えてね。');this.promptSent=true;this.timer=setInterval(()=>this.tick(),100);}
+            this.say('こんにちは！ Chappyだよ。コマンドあり・なし、どっちにする？「あり」か「なし」で答えてね。');this.promptSent=true;this.timer=setInterval(()=>{try{this.tick();}catch(err){this.stop('Chappyだけ停止しました：'+(err?.message||'内部エラー'));}},100);}
           break;
         }
         case 0x0c:{const eid=r.vint(),uuid=r.uuid();this.entities.set(eid,{uuid,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
@@ -988,7 +991,7 @@
       this.send(posPacket(p,grounded));
     }
     stop(message='Chappyが退出しました'){
-      if(this.ended)return;this.cancelAction();this.ended=true;this.state='closed';clearTimeout(this.timeout);clearInterval(this.timer);
+      if(this.ended)return;try{this.cancelAction();}catch{}this.ended=true;this.state='closed';clearTimeout(this.timeout);clearInterval(this.timer);
       try{this.dc?.close();}catch{}try{this.pc?.close();}catch{}try{this.signal?.close();}catch{}
       this.world.clear();this.entities.clear();this.players.clear();this.show(message);
     }
@@ -1028,10 +1031,11 @@
     };
   }
   const Original=window.WebSocket;
-  window.WebSocket=new Proxy(Original,{construct(target,args){
-    const socket=Reflect.construct(target,args);
+  if(typeof Original!=='function')return;
+  window.WebSocket=new Proxy(Original,{construct(target,args,newTarget){
+    const socket=Reflect.construct(target,args,newTarget);
     let url;try{url=new URL(args[0],location.href);}catch{return socket;}
-    if(url.host===location.host&&/^\/relay\/?$/.test(url.pathname)){
+    if(url.host===location.host&&/^\/relay\/?$/.test(url.pathname)&&typeof socket.addEventListener==='function'){
       socket.addEventListener('message',async e=>{
         try{
           const b=new Uint8Array(e.data instanceof Blob?await e.data.arrayBuffer():e.data);
