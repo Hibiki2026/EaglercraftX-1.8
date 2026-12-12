@@ -2,10 +2,15 @@
   "name": "hibiki-worlds",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=22"},
-  "scripts": {
-    "start": "node relay/build.mjs && node relay/node.mjs",
-    "test": "node --test tests/*.test.mjs"
+  "engines": {
+    "node": ">=22"
   },
-  "dependencies": {"ws": "8.23.2"}
+  "scripts": {
+    "start": "node relay/node.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "postinstall": "node relay/build.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  }
 }
