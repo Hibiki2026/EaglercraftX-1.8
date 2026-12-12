@@ -25,6 +25,18 @@ replaceOnce(`      script.onload = function() {
       script.onload = function() {`);
 const transport = readFileSync('relay/transport.js', 'utf8');
 replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n</head>');
+// The countdown is the sole child of game_frame in the signed offline page.
+// Keep its IDs and existing timers, including the early launch and boot actions.
+const countdown = readFileSync('relay/countdown.html', 'utf8');
+const original = page.match(/<div [^>]*id="launch_countdown_screen">[\s\S]*?<\/div>\s*(?=<\/body>)/);
+if (!original) throw new Error('Cannot find the offline countdown.');
+for (const id of ['launch_countdown_screen', 'gameWillLaunchIn', 'launchCountdownNumber',
+                  'launchCountdownProgress', 'skipCountdown', 'bootMenu']) {
+  if (countdown.split('id="' + id + '"').length !== 2 || !original[0].includes('id="' + id + '"')) {
+    throw new Error('Missing or duplicate countdown control: ' + id);
+  }
+}
+replaceOnce(original[0], countdown);
 mkdirSync('dist/play', {recursive:true});
 writeFileSync('dist/play/index.html', page);
 copyFileSync('relay/home.html', 'dist/index.html');

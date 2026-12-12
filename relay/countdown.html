@@ -1,0 +1,208 @@
+<main id="launch_countdown_screen" lang="ja" aria-labelledby="lb-game">
+<style>
+#launch_countdown_screen {
+  box-sizing:border-box; width:100%; height:100%; overflow:auto; display:flex;
+  padding:clamp(12px,4vmin,40px); color:#e8f0fa; background-color:#070b13;
+  background-image:linear-gradient(#52bfff08 1px,transparent 1px),linear-gradient(90deg,#52bfff08 1px,transparent 1px),
+    radial-gradient(ellipse at 15% 0%,#15305999,transparent 60%),radial-gradient(ellipse at 94% 32%,#06374d80,transparent 60%);
+  background-size:32px 32px,32px 32px,cover,cover;
+  font:500 16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",system-ui,sans-serif;
+  -webkit-text-size-adjust:100%; -webkit-user-select:none; user-select:none;
+}
+.lb-window {
+  width:min(100%,680px); margin:auto; border:1px solid #304762; border-radius:17px;
+  background:#0c1524; box-shadow:0 28px 80px #0009; overflow:hidden;
+}
+.lb-bar,.lb-lights,.lb-name,.lb-status,.lb-actions button,.lb-credit { display:flex; align-items:center; }
+.lb-bar {
+  position:relative; justify-content:center; background:#101c2d; min-height:50px;
+  color:#e1f4ff; letter-spacing:.13em; font-size:13px; font-weight:750; border-bottom:1px solid #294159;
+}
+.lb-lights { position:absolute; left:19px; gap:8px }
+.lb-lights i { width:12px; height:12px; background:#ff6059; border-radius:50% }
+.lb-lights i:nth-child(2) { background:#ffbd44 }
+.lb-lights i:last-child { background:#28c840 }
+.lb-name { gap:9px }
+.lb-name span { color:#7edfff }
+.lb-scene { height:clamp(172px,30vh,246px); position:relative; overflow:hidden; background:#122957 }
+.lb-landscape { width:100%; height:100%; display:block }
+.lb-scene h1 {
+  position:absolute; margin:0; inset:0; display:flex; align-items:center;
+  padding-left:clamp(18px,5vw,38px); font-size:clamp(27px,6.8vw,49px); font-weight:820;
+  color:white; line-height:1.12; letter-spacing:-.052em; text-shadow:0 2px 5px #05112670;
+  background:linear-gradient(90deg,#061229ee,#061429a6 48%,transparent 69%);
+}
+.lb-scene h1 span { color:#8eeaff; font-weight:650; margin-left:.28em; letter-spacing:-.04em }
+.lb-controls { padding:24px 32px 18px }
+.lb-status { margin:0; justify-content:space-between; font-size:16px; font-weight:650; min-height:36px }
+.lb-timer { display:flex; align-items:baseline; gap:5px; color:#88e6ff; font-size:14px }
+#launchCountdownNumber { font-size:31px; font-weight:760; line-height:1; font-variant-numeric:tabular-nums }
+.lb-track { margin:11px 0 24px; height:7px; border-radius:6px; background:#22354b; overflow:hidden }
+#launchCountdownProgress { width:0; height:100%; border-radius:inherit; background:#63d9ff; transition:width 50ms linear }
+.lb-actions { display:grid; grid-template-columns:1.4fr 1fr; gap:12px }
+.lb-actions button {
+  justify-content:center; gap:9px; border:1px solid #334c67; color:#d6e8f8;
+  background:#17283d; min-height:52px; padding:0 8px; font:inherit; font-weight:700;
+  border-radius:11px; cursor:pointer; touch-action:manipulation; transition:background-color .13s;
+}
+.lb-actions #skipCountdown { color:#032637; background:#72ddff; border-color:transparent }
+.lb-actions button:focus-visible,.lb-credit a:focus-visible { outline:2px solid white; outline-offset:3px }
+@media(hover:hover) {
+  .lb-actions button:hover { background:#203956 }
+  .lb-actions #skipCountdown:hover { background:#9ceaff }
+  .lb-credit a:hover { color:#b1edff }
+}
+.lb-actions button:active { opacity:.8 }
+.lb-credit { justify-content:space-between; margin-top:19px; font-size:12px; color:#96aec6; font-variant-numeric:tabular-nums }
+.lb-credit a { display:inline-flex; align-items:center; gap:5px; color:#acc5db; text-decoration:none }
+.lb-stars { animation:lb-twinkle 2.5s ease-in-out infinite alternate }
+.lb-waves { animation:lb-ripple 2.8s ease-in-out infinite alternate }
+@keyframes lb-twinkle { to { opacity:.35 } }
+@keyframes lb-ripple { to { transform:translateX(4px); opacity:.64 } }
+@media(max-width:540px) {
+  .lb-controls { padding:18px 18px 14px }
+  .lb-bar { min-height:44px; font-size:11px; letter-spacing:.08em }
+  .lb-lights { left:13px; gap:5px }
+  .lb-lights i { width:9px; height:9px }
+  .lb-name { gap:6px }
+  .lb-scene { height:clamp(152px,43vw,200px) }
+  .lb-scene h1 { align-items:flex-end; padding-bottom:15px; background:linear-gradient(0deg,#06132aee,transparent 62%) }
+  .lb-status { font-size:15px }
+  .lb-track { margin:7px 0 18px }
+  .lb-actions { grid-template-columns:1fr; gap:10px }
+  .lb-actions button { min-height:48px; font-size:15px }
+  .lb-credit { font-size:11px; margin-top:15px }
+}
+@media(max-height:520px) and (min-width:510px) {
+  #launch_countdown_screen { padding:8px 16px }
+  .lb-window { width:min(100%,680px,149vh) }
+  .lb-bar { min-height:34px }
+  .lb-scene { height:clamp(84px,37vh,166px) }
+  .lb-scene h1 { font-size:32px; padding:0 24px; align-items:center }
+  .lb-controls { padding:10px 22px }
+  .lb-status { min-height:29px; font-size:14px }
+  #launchCountdownNumber { font-size:25px }
+  .lb-track { margin:5px 0 12px; height:5px }
+  .lb-actions { grid-template-columns:1.4fr 1fr }
+  .lb-actions button { min-height:44px; font-size:15px }
+  .lb-credit { margin-top:8px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .lb-stars,.lb-waves { animation:none }
+  #launchCountdownProgress,.lb-actions button { transition:none }
+}
+</style>
+<div class="lb-window">
+  <header class="lb-bar">
+    <div class="lb-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="lb-name">
+      <svg width="21" height="18" viewBox="0 0 21 18" aria-hidden="true">
+        <path fill="#3bb7ef" d="M0 3a2 2 0 0 1 2-2h5l2.5 2.5H19a2 2 0 0 1 2 2V9H0Z"/>
+        <rect y="5.5" width="21" height="11.5" rx="2" fill="#83e5ff"/>
+      </svg>
+      LINK BASE <span>GAMES</span>
+    </div>
+  </header>
+  <div class="lb-scene">
+    <svg class="lb-landscape" viewBox="0 0 360 130" preserveAspectRatio="xMaxYMid slice" shape-rendering="crispEdges" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#102055"/><stop offset=".55" stop-color="#3156a3"/>
+          <stop offset=".86" stop-color="#43a6cb"/><stop offset="1" stop-color="#a2e3e7"/>
+        </linearGradient>
+        <radialGradient id="halo">
+          <stop stop-color="#d4ffff" stop-opacity=".84"/><stop offset="1" stop-color="#68ddff" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="lake" x2="0" y2="1">
+          <stop stop-color="#3b95bb"/><stop offset=".55" stop-color="#215087"/><stop offset="1" stop-color="#12295a"/>
+        </linearGradient>
+        <path id="fir" d="M-1 0v-6h-7v-3h3v-3h2v-2h-3v-3h2v-3h2v-2h-2v-3h2v-4h1v-4h2v4h1v4h2v3H2v2h2v3h2v3H3v2h2v3h3v3H1v6Z"/>
+        <g id="woods">
+          <use href="#fir" transform="scale(.72)"/><use href="#fir" x="8"/>
+          <use href="#fir" transform="translate(16 1) scale(.58)"/><use href="#fir" transform="translate(21) scale(.85)"/>
+          <use href="#fir" transform="translate(28) scale(.56)"/>
+        </g>
+        <path id="star" d="M-2 0h2v-2h1v2h2v1H1v2H0V1h-2Z"/>
+        <g id="pane" fill="#ffde82"><path d="M0 0h3v3H0zm4 0h3v3H4zM0 4h3v3H0zm4 0h3v3H4z"/><path fill="#ffad51" d="M0 6h3v1H0zm4 0h3v1H4z"/></g>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h360v94H0z"/>
+      <g fill="#bdeeff">
+        <path d="M192 7h1v1h-1zm3 27h1v1h-1zm12-12h1v1h-1zm18-7h1v1h-1zm11-10h1v1h-1zm27 8h1v1h-1zm16 16h1v1h-1zm7-18h1v1h-1zm27 6h1v1h-1zm12 16h1v1h-1zm25-25h1v1h-1zm-12 11h1v1h-1zM98 17h1v1h-1zm34-9h1v1h-1zm19 14h1v1h-1zm-26 7h1v1h-1zm51-11h1v1h-1z"/>
+        <g class="lb-stars">
+          <use href="#star" x="215" y="31"/><use href="#star" x="301" y="19"/><use href="#star" x="161" y="10"/>
+          <use href="#star" x="337" y="37"/><use href="#star" x="279" y="46"/>
+        </g>
+      </g>
+      <circle cx="255" cy="43" r="52" fill="url(#halo)"/>
+      <path fill="#f6ffff" d="M248 26h14v3h5v4h3v4h2v12h-2v4h-3v4h-5v3h-14v-3h-5v-4h-3v-4h-2V37h2v-4h3v-4h5Z"/>
+      <path fill="#cbf4fc" d="M245 36h4v-3h4v5h-3v3h-5zm-3 10h4v3h-4zm12 7h5v-4h5v6h-3v2h-7z"/>
+      <path fill="#9adffa" opacity=".48" d="M156 41h13v-4h15v3h9v3h8v2h-45zm36 14h21v-3h8v-3h11v4h13v2h9v2h-62zm72-13h20v-4h13v-3h11v4h12v3h11v2h-67zm11 14h30v2h-30zM95 31h21v-4h10v3h12v4H95z"/>
+      <!-- Far ridge and the forest on the opposite shore. -->
+      <path fill="#406fa5" d="M95 92V60h48V46h14v9h11v8h10v8h11v-4h10V56h9V45h10v9h6v6h8v9h7v6h8v5h15v-7h9v-8h6v-6h10v-8h10v10h10v10h53v21Z"/>
+      <path fill="#7ab3d6" d="M198 60h6v-8h4v-7h10v9h6v6h-9v-5h-4v4h-5v5h-8zm77 4h7v-5h5v-8h10v9h-5v-3h-3v5h-6v5h-8z"/>
+      <path fill="#23538a" d="M106 92V49h28v9h15v7h14v-4h7v-6h11v9h9v8h18v-5h12v8h10v5h7v4h28v-6h11v-7h10v-5h19v12h55v14Z"/>
+      <g fill="#153c6b">
+        <use href="#woods" transform="translate(177 91) scale(.7)"/><use href="#woods" transform="translate(197 91) scale(.51)"/>
+        <use href="#woods" transform="translate(210 91) scale(.38)"/><use href="#woods" transform="translate(220 91) scale(.3)"/>
+        <use href="#woods" transform="translate(229 91) scale(.19)"/><use href="#woods" transform="translate(264 91) scale(.36)"/>
+        <use href="#woods" transform="translate(273 91) scale(.55)"/><use href="#woods" transform="translate(288 91) scale(.94)"/>
+      </g>
+      <path fill="url(#lake)" d="M0 90h360v40H0Z"/>
+      <path fill="#76cde3" opacity=".6" d="M210 90h70v1h-70zm27 8h12v1h-12zm-25 9h17v1h-17zm15 8h17v1h-17zm38-5h21v1h-21zm-38-17h8v1h-8zm34 28h14v1h-14zm-66-6h9v1h-9z"/>
+      <path class="lb-waves" fill="#aff6ff" d="M241 91h25v1h-25zm5 2h14v1h-14zm3 2h16v2h-16zm-5 5h17v1h-17zm9 3h14v1h-14zm-7 2h10v1h-10zm9 4h6v1h-6zm-18 3h16v1h-16zm10 5h10v1h-10zm-4 7h7v1h-7z"/>
+      <path fill="#0c2f54" d="M360 57h-14v6h-13v10h-35v11h-13v6h-10v5h-5v3h18v3h72Z"/>
+      <g fill="#092745">
+        <use href="#woods" transform="translate(329 90) scale(1.36)"/><use href="#fir" transform="translate(354 91) scale(2.2)"/>
+        <use href="#fir" transform="translate(291 93) scale(.84)"/>
+      </g>
+      <!-- Lantern-lit cabin, chimney and the stepped bank. -->
+      <path fill="#192440" d="M299 90V72h32v18zm21-20V57h5v13z"/>
+      <path fill="#613a3a" d="M300 73h18v17h-18z"/>
+      <path fill="#b7623d" d="M300 73h18v2h-18zm0 5h18v1h-18zm0 6h18v1h-18zm0 4h18v1h-18z"/>
+      <path fill="#17213b" d="M295 74v-4h4v-4h4v-4h4v-3h16v3h3v4h4v4h4v4z"/>
+      <path fill="#3b5073" d="M308 60h15v3h-15zm4 5h14v2h-14zm4 4h14v2h-14z"/>
+      <path fill="#91443e" d="M300 73v-3h3v-4h4v-3h4v3h3v4h3v3z"/>
+      <path fill="#ffbe60" d="M308 68h3v3h-3z"/>
+      <use href="#pane" x="304" y="77"/><use href="#pane" x="321" y="77"/>
+      <path fill="#b7def1" opacity=".46" d="M321 54v-4h5v4zm4-7v-4h6v4zm6-6v-5h7v5z"/>
+      <path fill="#0c2037" d="M282 99v-4h8v-6h53v-5h17v20h-56v-3h-15v-2z"/>
+      <path fill="#328080" d="M282 95h8v-6h48v3h-45v5h-11zm12 4h21v2h-21z"/>
+      <path fill="#ffc269" d="M300 89h14v2h-14zm7 2h4v3h-4zm-5 3h7v2h-7zm-4 2h6v2h-6z"/>
+      <path fill="#ffbf77" opacity=".76" d="M295 103h14v1h-14zm5 3h12v2h-12zm-5 4h12v1h-12zm-2 4h7v1h-7z"/>
+      <path fill="#081932" d="M0 55h81v9h37v11h34v9h20v6h19v5h12v4h9v3h-21v5h-14v7h22v5h18v5h15v6H0zm360 40h-25v9h-11v6h-12v5h-21v5h-18v5h-12v5h99Z"/>
+      <g fill="#081932">
+        <use href="#woods" transform="translate(135 85) scale(1.25)"/><use href="#fir" transform="translate(178 95) scale(1.12)"/>
+        <use href="#woods" transform="translate(185 100) scale(.64)"/><use href="#fir" transform="translate(340 116) scale(1.6)"/>
+        <use href="#woods" transform="translate(315 116) scale(.84)"/>
+      </g>
+      <path fill="#1c525f" d="M163 114h36v4h18v4h-20v-4h-34zm111 8h18v-6h18v3h-15v5h-21z"/>
+      <path fill="#ffe68b" d="M188 109h2v2h-2zm21 10h2v2h-2zm84-6h2v2h-2zm21-12h2v2h-2zm-33-14h2v2h-2z"/>
+    </svg>
+    <h1 id="lb-game">EaglercraftX <span>1.8</span></h1>
+  </div>
+  <div class="lb-controls">
+    <h2 class="lb-status" id="gameWillLaunchIn">自動起動まで
+      <span class="lb-timer" role="timer"><span id="launchCountdownNumber">5</span>秒</span>
+    </h2>
+    <div class="lb-track" aria-hidden="true"><div id="launchCountdownProgress"></div></div>
+    <div class="lb-actions">
+      <button type="button" id="skipCountdown" autofocus>
+        <svg width="17" height="18" viewBox="0 0 17 18" aria-hidden="true"><path fill="currentColor" d="M2 2.4a1.5 1.5 0 0 1 2.3-1.3l11 6.6a1.5 1.5 0 0 1 0 2.6l-11 6.6A1.5 1.5 0 0 1 2 15.6Z"/></svg>
+        今すぐ起動
+      </button>
+      <button type="button" id="bootMenu">
+        <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <path d="M2 5h4m5 0h7M2 15h7m5 0h4"/><circle cx="8.5" cy="5" r="2.5"/><circle cx="11.5" cy="15" r="2.5"/>
+        </svg>
+        起動メニュー
+      </button>
+    </div>
+    <footer class="lb-credit">
+      <span>配布版 <time datetime="2025-07-07">2025.07.07</time></span>
+      <a href="https://eaglercraft.com" target="_blank" rel="noopener noreferrer">eaglercraft.com
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 10 10 2M3 2h7v7"/></svg>
+      </a>
+    </footer>
+  </div>
+</div>
+</main>
