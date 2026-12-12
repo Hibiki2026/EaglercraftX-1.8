@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {createHash, randomBytes} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
+import {runInNewContext} from 'node:vm';
 import {WebSocket, WebSocketServer} from 'ws';
 import {Lobby} from './protocol.mjs';
 
@@ -270,16 +271,47 @@ async function probeHttp(base) {
   finally{await Promise.all(ids.map(id=>call('close',id).catch(()=>{})));}
 }
 
+async function probeBrowser(base) {
+  const browser={WebSocket};
+  const loc=new URL(base);
+  class TestCloseEvent extends Event {
+    constructor(type,init){super(type);Object.assign(this,init);}
+  }
+  const context={window:browser,location:loc,URL,EventTarget,Event,MessageEvent,
+    CloseEvent:TestCloseEvent,DOMException,Blob,TextDecoder,ArrayBuffer,DataView,
+    Uint8Array,AbortController,setTimeout,clearTimeout,
+    fetch:(url,opts)=>fetch(new URL(url,base),{...opts,headers:{...opts.headers,Origin:origin}})};
+  try{
+    runInNewContext('('+relayClient.toString()+')();',context);
+    return await new Promise(resolve=>{
+      let done=false;
+      const socket=new browser.WebSocket(base.replace(/^http/,'ws')+'/relay/');
+      socket.binaryType='arraybuffer';
+      const timer=setTimeout(()=>finish('timeout'),18000);
+      function finish(result){
+        if(done)return;done=true;clearTimeout(timer);socket.close();resolve(result);
+      }
+      socket.addEventListener('open',()=>socket.send(Uint8Array.of(0,3,1,0)));
+      socket.addEventListener('message',e=>{
+        const bytes=new Uint8Array(e.data);
+        finish(bytes[0]===0x69&&bytes[1]===1?'ok':'bad-response');
+      });
+      socket.addEventListener('close',e=>finish('closed-'+e.code));
+      socket.addEventListener('error',()=>finish('error'));
+    });
+  }catch(err){return err.message;}
+}
 // Keep only the two public HTML pages in memory. Revalidate the large
 // game on each launch without retransmitting it when it hasn't changed.
 function page(path) {
-  const html=readFileSync(path,'utf8');
+  let html=readFileSync(path,'utf8');
+  if(path==='dist/index.html') html=html.replace('WebSocket接続前','HTTPS中継接続前').replace('WebSocket接続済・応答待ち','HTTPS中継接続済・応答待ち');
   const raw=Buffer.from(html.replace(/<head(?:\s[^>]*)?>/i, h=>h+'<script>('+relayClient.toString()+')();</script>'));
   const digest = createHash('sha256').update(raw).digest('hex');
   return {raw, gzip:gzipSync(raw, {level: 2}), etag:'W/"' + digest + '"'};
 }
 const files = new Map([['/',page('dist/index.html')], ['/play/',page('dist/play/index.html')]]);
-const checks = {local:'pending', public:'pending', httpLocal:'pending', httpPublic:'pending'};
+const checks = {local:'pending', public:'pending', httpLocal:'pending', httpPublic:'pending', browserLocal:'pending', browserPublic:'pending'};
 function probe(url) {
   return new Promise(resolve => {
     let client, finished = false;
@@ -362,9 +394,18 @@ server.listen(port, host, async () => {
   console.log('Relay local self-test:', checks.local);
   checks.httpLocal = await probeHttp('http://127.0.0.1:'+port);
   console.log('Relay HTTP local self-test:', checks.httpLocal);
+  checks.browserLocal=await probeBrowser('http://127.0.0.1:'+port);
+  console.log('Relay browser-adapter local self-test:',checks.browserLocal);
   if (onRender) {
-    checks.httpPublic = await probeHttp(origin);
-    console.log('Relay HTTP public self-test:', checks.httpPublic);
+    // The old instance can still serve the public hostname until the deploy is live.
+    for(let attempt=0;attempt<3;attempt++){
+      await new Promise(resolve=>setTimeout(resolve,5000));
+      checks.httpPublic=await probeHttp(origin);
+      console.log('Relay HTTP public self-test:',checks.httpPublic);
+      if(checks.httpPublic.startsWith('ok'))break;
+    }
+    checks.browserPublic=await probeBrowser(origin);
+    console.log('Relay browser-adapter public self-test:',checks.browserPublic);
     checks.public = await probe(origin.replace(/^http/, 'ws') + '/relay/');
     console.log('Relay public self-test:', checks.public);
   }
