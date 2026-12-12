@@ -103,7 +103,7 @@
   // All jobs operate on actual received blocks and inventory, with no commands,
   // creative-slot packets, fabricated resources or edits to the host's save.
   const faces=[[0,-1,0],[0,1,0],[0,0,-1],[0,0,1],[-1,0,0],[1,0,0]];
-  const materials=new Set([1,3,4,5,24,35,45,48,98,112,159,172]);
+  const materials=new Set([1,3,4,5,17,24,35,45,48,98,112,159,162,172]);
   const natural=new Set([1,2,3,12,13,18,31,32,37,38,39,40,78,161]);
   const ores=new Set([14,15,16,21,56,73,74,129,153]);
   const logs=new Set([17,162]);
@@ -145,11 +145,12 @@
     return {id,count,damage,raw:r.b.slice(start,r.i)};
   }
   function workSize(message){
-    const m=message.match(/([357])\s*[xX×＊*]\s*\1/);return m?Number(m[1]):5;
+    const t=message.normalize('NFKC');const m=t.match(/(3|5|7|9|11|13)\s*[xX×＊*]\s*\1(?!\d)/);return m?Number(m[1]):5;
   }
   function makeJob(world,kind,center,size=5,message=''){
     const x=Math.floor(center.x),y=Math.round(center.y),z=Math.floor(center.z);
     if(y<2||y>250)return {error:'この高さでは安全に作業できないよ。'};
+    if(![3,5,7,9,11,13].includes(size))return {error:'建築範囲は3〜13の奇数の正方形で指定してね。'};
     const tasks=[],r=(size-1)/2,skip={count:0};
     const add=(op,bx,by,bz,expected,group=0)=>{
       tasks.push({op,x:bx,y:by,z:bz,expected,group,attempts:0});
@@ -173,7 +174,32 @@
     }else if(kind==='house'||kind==='platform'){
       // Construct without destroying anything. Keep a two-block doorway and
       // the floor walkable. Build the roof from its supported perimeter inward.
-      if(kind==='house'){
+      if(kind==='house'&&/豪華|洋風|窓|立派|おしゃれ|屋根付き/.test(message)){
+        if(size<5)return {error:'窓付きの家は5×5以上にしてね。'};
+        for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          const bx=x+dx,bz=z+dz;
+          if(!floorBlocks.has(world.block(bx,y-1,bz)))return {error:'建築場所を先に整地してね。'};
+          for(let h=0;h<=3;h++)if(world.block(bx,y+h,bz)!==0)return {error:'建築範囲にブロックがあるよ。空いている場所に移動してね。'};
+        }
+        for(let h=0;h<3;h++)for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          if(Math.abs(dx)!==r&&Math.abs(dz)!==r)continue;
+          const corner=Math.abs(dx)===r&&Math.abs(dz)===r;
+          if(dx===0&&dz===r&&h<2)continue;
+          // Two-sided windows, an open entrance and contrasting corner posts.
+          if(h===1&&!corner&&((Math.abs(dx)===r&&Math.abs(dz)<=r-2)||(Math.abs(dz)===r&&Math.abs(dx)<=r-2&&dz!==r)))continue;
+          add('place',x+dx,y+h,z+dz,0,h);
+          if(corner)tasks[tasks.length-1].material=17;
+        }
+        for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
+          add('place',x+dx,y+3,z+dz,0,3+r-Math.max(Math.abs(dx),Math.abs(dz)));
+          tasks[tasks.length-1].material=5;
+        }
+        // The upper central stripe gives the roof a visible ridge.
+        for(let dz=-r;dz<=r;dz++){
+          if(world.block(x,y+4,z+dz)!==0)return {error:'屋根の上が空いていないよ。'};
+          add('place',x,y+4,z+dz,0,4+r);tasks[tasks.length-1].material=5;
+        }
+      }else if(kind==='house'){
         for(let h=0;h<2;h++)for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
           if(Math.abs(dx)!==r&&Math.abs(dz)!==r)continue;
           if(dx===0&&dz===r)continue;
@@ -274,8 +300,9 @@
     if(index<0)index=0;
     return {index,time:logs.has(id)?(hot[index]&&axes.has(hot[index].id)?2200:3600):[2,3,12,13].includes(id)?1100:750};
   }
-  function materialFor(inventory,kind){
-    const preference=kind==='flatten'||kind==='platform'?[3,4,1,5,24,45,98]:[5,4,45,98,1,24,35,112,159,172,48,3];
+  function materialFor(inventory,kind,preferred){
+    const fallback=kind==='flatten'||kind==='platform'?[3,4,1,5,24,45,98]:[5,4,45,98,1,24,35,112,159,172,48,3,17,162];
+    const preference=preferred?[preferred,...fallback.filter(id=>id!==preferred)]:fallback;
     for(const id of preference){
       const index=inventory.slice(36,45).findIndex(s=>s&&s.id===id&&s.count>0&&materials.has(s.id));
       if(index>=0)return {index,slot:inventory[36+index]};
@@ -364,7 +391,7 @@
     if(pending&&/^(?:なし|無し|無|いいえ|no|off)(?:で|お願いします|でお願い)?$/.test(t))return false;
     return null;
   }
-  const commandBlocks={1:'stone',3:'dirt',4:'cobblestone',5:'planks',24:'sandstone',35:'wool',45:'brick_block',48:'mossy_cobblestone',98:'stonebrick',112:'nether_brick',159:'stained_hardened_clay',172:'hardened_clay'};
+  const commandBlocks={1:'stone',3:'dirt',4:'cobblestone',5:'planks',17:'log',24:'sandstone',35:'wool',45:'brick_block',48:'mossy_cobblestone',98:'stonebrick',112:'nether_brick',159:'stained_hardened_clay',172:'hardened_clay'};
   function jobMaterial(kind,message){
     if(kind==='flatten')return 3;
     if(/石レンガ/.test(message))return 98;
@@ -629,7 +656,7 @@
       return false;
     }
     markPickup(task){
-      if(this.commands===true&&!this.auto&&this.job?.kind!=='wood'&&this.job?.kind!=='mine')return;
+      if(this.commands===true&&!this.job?.normalOnly&&!this.auto&&this.job?.kind!=='wood'&&this.job?.kind!=='mine')return;
       this.pickups.push({x:task.x+.5,y:task.y+.5,z:task.z+.5,until:Date.now()+18000});
       this.pickups=this.pickups.slice(-16);
     }
@@ -686,7 +713,7 @@
       let threat=null,d=Infinity;
       for(const e of this.entities.values())if(dangerMobs.has(e.mob)&&dist(p,e)<d){d=dist(p,e);threat=e;}
       if(threat&&d<(threat.mob===50?8:4.5)){
-        this.cancelAction();
+        if(this.workAction)this.cancelAction();
         if(now-(this.lastEscape||0)>800){
           this.lastEscape=now;
           const candidates=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>({x:Math.floor(p.x)+dx*5+.5,y:Math.round(p.y),z:Math.floor(p.z)+dz*5+.5})).filter(t=>dist(t,threat)>d+1);
@@ -858,7 +885,7 @@
         return;
       }
       task.unreachableSince=0;this.path=[];
-      const item=task.op==='place'?materialFor(this.inventory,j.kind):toolFor(this.inventory,current);
+      const item=task.op==='place'?materialFor(this.inventory,j.kind,task.material||j.material):toolFor(this.inventory,current);
       if(!item){if(this.resourceTick(task.op))return;this.pauseWork(task.op==='place'?'材料がないよ。Chappyに建材を渡して、ホットバーに入れてから「再開」と言ってね。':'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
       this.selectSlot(item.index);this.faceTask(interactionPoint.to);
       if(task.op==='dig'){
@@ -962,24 +989,25 @@
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
-  function renderStatus(message,state){if(status)status.textContent=message;if(launch)launch.textContent=bot&&!bot.ended?'退出させる':'AIを呼ぶ';if(button)button.textContent=state==='playing'?'Chappy ✓':state==='connecting'||state==='login'||state==='loading'?'Chappy …':'Chappy AI';if(panel&&state==='closed'&&hosted)panel.hidden=false;}
+  function renderStatus(message,state){if(status)status.textContent=message;if(launch)launch.textContent=bot&&!bot.ended?'退出させる':'チャッピーを呼ぶ';if(button)button.textContent=state==='playing'?'Chappy ✓':state==='connecting'||state==='login'||state==='loading'?'Chappy …':'＋ チャッピーを呼ぶ';if(panel&&state==='closed'&&hosted)panel.hidden=false;}
   function makePanel(){
     if(button)return;
     const root=document.createElement('div');
     root.style.cssText='position:fixed;right:12px;top:calc(env(safe-area-inset-top,0px) + 88px);z-index:2147483000;font:14px system-ui,sans-serif;color:white;text-align:left;touch-action:manipulation;';
-    button=document.createElement('button');button.textContent='Chappy AI';
+    button=document.createElement('button');button.textContent='＋ チャッピーを呼ぶ';
     button.style.cssText='padding:9px 13px;border-radius:12px;background:#142536dd;color:#b8f7e1;border:1px solid #80d6bb;font:600 14px system-ui;box-shadow:0 3px 12px #0006;';
     button.hidden=!hosted;root.append(button);
     panel=document.createElement('div');panel.hidden=true;
     panel.style.cssText='width:min(285px,80vw);background:#142536f5;border:1px solid #80d6bb;border-radius:14px;margin-top:7px;padding:13px;box-sizing:border-box;';
-    const title=document.createElement('strong');title.textContent='Chappy — 仲間AI（試作）';panel.append(title);
-    const description=document.createElement('p');description.textContent='無料・端末内AI。共有中のワールドに1人のプレイヤーとして参加します。';description.style.cssText='font-size:12px;line-height:1.5;';panel.append(description);
-    owner=document.createElement('input');owner.placeholder='ホストのゲーム内名前（必須）';owner.maxLength=16;
+    const title=document.createElement('strong');title.textContent='Chappy — 建築・作業パートナー（試作）';panel.append(title);
+    const description=document.createElement('p');description.textContent='招待コードの入力は不要。今の共有ワールドへ、無料の端末内AIが参加します。';description.style.cssText='font-size:12px;line-height:1.5;';panel.append(description);
+    owner=document.createElement('input');owner.placeholder='ホストのゲーム内名前（初回のみ）';owner.maxLength=16;
+    try{owner.value=localStorage.getItem('hibiki.chappy.owner')||'';}catch{}
     owner.style.cssText='box-sizing:border-box;width:100%;padding:9px;border-radius:6px;border:1px solid #64748b;background:#0c1825;color:white;font:16px system-ui;';
     panel.append(owner);
-    launch=document.createElement('button');launch.textContent='AIを呼ぶ';launch.style.cssText='margin-top:9px;width:100%;padding:10px;border:0;border-radius:8px;background:#83e8c2;color:#10342d;font-weight:bold;';
+    launch=document.createElement('button');launch.textContent='チャッピーを呼ぶ';launch.style.cssText='margin-top:9px;width:100%;padding:10px;border:0;border-radius:8px;background:#83e8c2;color:#10342d;font-weight:bold;';
     panel.append(launch);
-    status=document.createElement('p');status.textContent='参加するとゲーム内チャットでコマンドあり／なしを選びます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
+    status=document.createElement('p');status.textContent='参加後、チャットで「あり」「なし」。その後「チャッピー 自立して」や「チャッピー 家を建てて」で指示できます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
     root.append(panel);document.body.append(root);
     for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','keydown','keyup','wheel','click'])root.addEventListener(event,e=>e.stopPropagation());
     button.onclick=()=>{panel.hidden=!panel.hidden;};
@@ -987,6 +1015,7 @@
       if(bot&&!bot.ended){bot.stop();return;}
       if(!hosted){renderStatus('先に Invite で共有ワールドを開いてね。');return;}
       const name=owner.value.trim();if(!/^[A-Za-z0-9_]{1,16}$/.test(name)){renderStatus('ホストのゲーム内名前を入れてね。');return;}
+      try{localStorage.setItem('hibiki.chappy.owner',name);}catch{}
       bot=new Companion(hosted.code,name,renderStatus);try{bot.start();panel.hidden=true;}catch(err){bot.stop('接続を開始できません: '+err.message);}
     };
   }
