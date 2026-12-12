@@ -106,36 +106,36 @@ summary{cursor:pointer;color:#e0ebf5;font-weight:600}
 </main>
 <script>
 const byId = id => document.getElementById(id);
-function check() {
+async function check() {
   const status = byId('status'), light = byId('light'), retry = byId('retry');
-  light.className = '';
-  retry.hidden = true;
+  light.className = ''; retry.hidden = true;
   status.textContent = '中継先を確認中…';
-  if (!window.RTCPeerConnection) {
-    status.textContent = 'WebRTCを使えるブラウザで開いてください';
-    return;
-  }
-  let done = false, ws, timer;
-  function finish(ok) {
+  let http = false;
+  try {
+    const response = await fetch('/relay-health', {cache:'no-store', signal:AbortSignal.timeout(20000)});
+    http = response.ok && (await response.json()).ok === true;
+  } catch {}
+  if (!http) { status.textContent = 'HTTP診断失敗：サーバー起動または通信を確認'; retry.hidden = false; return; }
+  let done = false, ws, timer, stage = 'WebSocket接続前';
+  function finish(ok, detail) {
     if (done) return;
-    done = true;
-    clearTimeout(timer);
-    light.className = ok ? 'online' : '';
-    retry.hidden = ok;
-    status.textContent = ok ? '中継先に接続OK' : '中継先が応答しません';
-    ws?.close();
+    done = true; clearTimeout(timer);
+    light.className = ok ? 'online' : ''; retry.hidden = ok;
+    status.textContent = ok ? '中継先に接続OK' : 'HTTP正常 / ' + stage + '：' + detail;
+    if (ws && ws.readyState < 2) ws.close();
   }
   try {
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/relay/');
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => ws.send(Uint8Array.of(0,3,1,0));
+    ws.onopen = () => { stage = 'WebSocket接続済・応答待ち'; ws.send(Uint8Array.of(0,3,1,0)); };
     ws.onmessage = e => {
       const data = new Uint8Array(e.data);
-      finish(data[0] === 0x69 && data[1] === 1);
+      finish(data[0] === 0x69 && data[1] === 1, '応答形式 ' + Array.from(data.slice(0,4)).join(','));
     };
-    ws.onclose = ws.onerror = () => finish(false);
-    timer = setTimeout(() => finish(false), 6000);
-  } catch { finish(false); }
+    ws.onclose = e => finish(false, '終了コード ' + e.code);
+    ws.onerror = () => { stage += '（通信エラー）'; };
+    timer = setTimeout(() => finish(false, 'タイムアウト'), 15000);
+  } catch (e) { finish(false, e.name); }
 }
 byId('retry').onclick = check;
 byId('share').onclick = async () => {
