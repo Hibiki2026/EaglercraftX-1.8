@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {WebSocket, WebSocketServer} from 'ws';
 import {Lobby} from './protocol.mjs';
@@ -10,15 +10,276 @@ const onRender = process.env.RENDER === 'true';
 const host = onRender ? '0.0.0.0' : '127.0.0.1';
 const origin = new URL(process.env.PUBLIC_ORIGIN || (onRender
   ? process.env.RENDER_EXTERNAL_URL : 'http://127.0.0.1:' + port)).origin;
+
+// A bounded, same-origin HTTP transport for the dedicated relay. It carries
+// the same binary messages as the native socket, never arbitrary URLs.
+function relayClient() {
+  const Native = window.WebSocket;
+  const endpoint = '/relay-http/';
+  function request(action, token, body, method = 'POST') {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 25000);
+    const headers = {};
+    if (token) headers['X-Relay-Session'] = token;
+    if (body) headers['Content-Type'] = 'application/octet-stream';
+    return fetch(endpoint + action, {method, headers, body, signal:ctl.signal,
+      credentials:'same-origin', cache:'no-store'}).then(async res => {
+      if (!res.ok) throw Error('Relay HTTP ' + res.status);
+      return {bytes:await res.arrayBuffer(), close:res.headers.get('X-Relay-Close')};
+    }).finally(() => clearTimeout(timer));
+  }
+  class HttpSocket extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = String(url);
+      this.readyState = 0;
+      this.binaryType = 'blob';
+      this.bufferedAmount = 0;
+      this.protocol = this.extensions = '';
+      this.CONNECTING=0; this.OPEN=1; this.CLOSING=2; this.CLOSED=3;
+      this.queue = [];
+      this.begin();
+    }
+    fire(event) {
+      this.dispatchEvent(event);
+      const handler = this['on'+event.type];
+      if (typeof handler === 'function') handler.call(this, event);
+    }
+    async begin() {
+      try {
+        const result = await request('open');
+        this.token = new TextDecoder().decode(result.bytes);
+        if (!/^[a-f0-9]{48}$/.test(this.token)) throw Error('Invalid session');
+        if (this.readyState !== 0) { request('close', this.token).catch(()=>{}); return; }
+        this.readyState = 1;
+        this.fire(new Event('open'));
+        this.poll();
+      } catch { this.fail(); }
+    }
+    async poll() {
+      try {
+        while (this.readyState === 1) {
+          const result = await request('poll', this.token, undefined, 'GET');
+          const data = result.bytes, view = new DataView(data);
+          let pos = 0;
+          while (pos < data.byteLength && this.readyState === 1) {
+            if (pos+4 > data.byteLength) throw Error('Truncated frame');
+            const n = view.getUint32(pos); pos += 4;
+            if (n > 65552 || pos+n > data.byteLength) throw Error('Invalid frame');
+            const bytes = data.slice(pos,pos+n); pos += n;
+            this.fire(new MessageEvent('message', {data:this.binaryType === 'arraybuffer' ? bytes : new Blob([bytes])}));
+          }
+          if (result.close) { this.finish(Number(result.close)); return; }
+        }
+      } catch { if (this.readyState === 1) this.fail(); }
+    }
+    send(data) {
+      if (this.readyState === 0) throw new DOMException('Not connected', 'InvalidStateError');
+      if (this.readyState !== 1) return;
+      let bytes;
+      if (data instanceof Blob) bytes = data;
+      else if (data instanceof ArrayBuffer) bytes = data.slice(0);
+      else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer,data.byteOffset,data.byteLength).slice().buffer;
+      else throw new TypeError('Relay requires binary data');
+      const size = bytes instanceof Blob ? bytes.size : bytes.byteLength;
+      if (size > 65552 || this.bufferedAmount + size > 1048576) { this.fail(); return; }
+      this.bufferedAmount += size;
+      this.queue.push({bytes,size});
+      if (!this.draining && !this.scheduled) {
+        this.scheduled = true;
+        setTimeout(() => { this.scheduled = false; this.drain(); },0);
+      }
+    }
+    async drain() {
+      if (this.draining || this.readyState === 3 || !this.token) return;
+      this.draining = true;
+      try {
+        while (this.queue.length && this.readyState !== 3) {
+          let size=0, items=[];
+          while (this.queue.length && size+this.queue[0].size+4 <= 262144) {
+            const item=this.queue.shift(); items.push(item); size+=item.size+4;
+          }
+          const data = new Uint8Array(size), view = new DataView(data.buffer);
+          let pos=0;
+          for (const item of items) {
+            view.setUint32(pos,item.size); pos+=4;
+            data.set(new Uint8Array(item.bytes instanceof Blob ? await item.bytes.arrayBuffer() : item.bytes),pos); pos+=item.size;
+          }
+          if (this.readyState === 3) return;
+          await request('send',this.token,data);
+          this.bufferedAmount=Math.max(0,this.bufferedAmount-items.reduce((sum,x)=>sum+x.size,0));
+        }
+      } catch { this.fail(); }
+      finally { this.draining=false; }
+      if (this.readyState === 2) this.end();
+    }
+    close() {
+      if (this.readyState >= 2) return;
+      if (this.readyState === 0) { this.finish(1000); return; }
+      this.readyState=2;
+      if (!this.draining) { if(this.queue.length) this.drain(); else this.end(); }
+    }
+    end() {
+      if (this.ending || this.readyState === 3) return;
+      this.ending=true;
+      request('close',this.token).catch(()=>{}).finally(()=>this.finish(1000));
+    }
+    fail() {
+      if (this.readyState === 3) return;
+      if(this.token) request('close',this.token).catch(()=>{});
+      this.fire(new Event('error'));
+      this.finish(1006);
+    }
+    finish(code) {
+      if (this.readyState === 3) return;
+      this.readyState=3; this.queue.length=0; this.bufferedAmount=0;
+      this.fire(new CloseEvent('close',{code,wasClean:code===1000,reason:''}));
+    }
+  }
+  window.WebSocket = new Proxy(Native, {
+    construct(target,args) {
+      const u = new URL(args[0],location.href);
+      const same = u.host===location.host && u.protocol===(location.protocol==='https:'?'wss:':'ws:');
+      if(same && /^\/relay\/?$/.test(u.pathname) && !u.search && !u.hash) return new HttpSocket(u.href);
+      return Reflect.construct(target,args);
+    }
+  });
+}
+function makeHttpRelay(lobby, origin) {
+  const sessions = new Map();
+  let queued=0;
+  function drop(s) { queued-=s.size; s.size=0; s.frames.length=0; }
+  function flush(s, idle=false) {
+    if(!s.wait || (!s.frames.length && s.readyState===1 && !idle)) return;
+    const res=s.wait; s.wait=null; clearTimeout(s.timer);
+    const body=Buffer.concat(s.frames,s.size); drop(s);
+    if(s.readyState===3) res.setHeader('X-Relay-Close',String(s.code));
+    res.setHeader('Content-Type','application/octet-stream');
+    res.end(body);
+    if(s.readyState===3) sessions.delete(s.id);
+  }
+  function close(s, code=1000) {
+    if(s.readyState===3) return;
+    s.readyState=3; s.code=code; s.touched=Date.now();
+    lobby.remove(s);
+    flush(s);
+  }
+  function create() {
+    const id=randomBytes(24).toString('hex');
+    const s={id, readyState:1, code:1000, frames:[], size:0, touched:Date.now(),
+      get bufferedAmount(){return this.size;},
+      send(data) {
+        if(this.readyState!==1) return;
+        const bytes=Buffer.from(data);
+        if(bytes.length>65552 || this.size+bytes.length+4>1048576 || queued+bytes.length+4>12582912) {
+          drop(this); close(this,1011); return;
+        }
+        const frame=Buffer.allocUnsafe(bytes.length+4);
+        frame.writeUInt32BE(bytes.length); bytes.copy(frame,4);
+        this.frames.push(frame); this.size+=frame.length; queued+=frame.length;
+        flush(this);
+      },
+      close(code){close(this,code);}
+    };
+    sessions.set(id,s);
+    lobby.attach(s,{role:'new',until:Date.now()+8000,nativeOnly:false});
+    return s;
+  }
+  setInterval(()=>{
+    for(const s of sessions.values()) if(Date.now()-s.touched>45000) {
+      close(s); drop(s); sessions.delete(s.id);
+    }
+  },5000).unref();
+  return function handle(req,res,path) {
+    if(!path.startsWith('/relay-http/')) return false;
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    const action=path.slice(12), post=req.method==='POST';
+    const reject=(status)=>res.writeHead(status).end();
+    if(req.headers['sec-fetch-site']==='cross-site' || (req.headers.origin && req.headers.origin!==origin) ||
+      (post && req.headers.origin!==origin)) { reject(403); return true; }
+    if(action==='open' && post) {
+      if(sessions.size>=96 || lobby.sockets.size>=192) { reject(503); return true; }
+      req.resume();
+      const s=create();
+      res.setHeader('Content-Type','text/plain');
+      res.end(s.id); return true;
+    }
+    const s=sessions.get(req.headers['x-relay-session']);
+    if(!s){reject(410);return true;}
+    s.touched=Date.now();
+    if(action==='poll' && req.method==='GET') {
+      if(s.wait){reject(409);return true;}
+      s.wait=res;
+      res.on('close',()=>{if(s.wait===res){s.wait=null;clearTimeout(s.timer);}});
+      s.timer=setTimeout(()=>flush(s,true),14000);
+      flush(s);return true;
+    }
+    if(action==='close' && post) {
+      req.resume(); close(s); drop(s); sessions.delete(s.id);
+      res.end();return true;
+    }
+    if(action!=='send'||!post||s.readyState!==1){reject(400);return true;}
+    if(req.headers['content-type']!=='application/octet-stream'){reject(415);return true;}
+    let chunks=[],size=0;
+    req.on('error',()=>{close(s,1011);});
+    req.on('data',chunk=>{
+      size+=chunk.length;
+      if(size>262144){chunks=[];close(s,1009);req.destroy();return;}
+      chunks.push(chunk);
+    });
+    req.on('end',()=>{
+      if(size>262144||s.readyState!==1){reject(400);return;}
+      const body=Buffer.concat(chunks,size), frames=[];
+      for(let i=0;i<body.length;) {
+        if(i+4>body.length){reject(400);return;}
+        const n=body.readUInt32BE(i);i+=4;
+        if(n>65552||i+n>body.length){reject(400);return;}
+        frames.push(body.subarray(i,i+n));i+=n;
+      }
+      try {
+        for(const frame of frames) { if(s.readyState!==1) break; lobby.receive(s,frame); }
+        res.end();
+      } catch(err){console.error('HTTP relay protocol error',err.name);close(s,1011);reject(500);}
+    });
+    return true;
+  };
+}
+async function probeHttp(base) {
+  const ids=[];
+  async function call(action,id,body,method='POST'){
+    const headers={Origin:origin};
+    if(id)headers['X-Relay-Session']=id;
+    if(body)headers['Content-Type']='application/octet-stream';
+    const r=await fetch(base+'/relay-http/'+action,{method,headers,body,signal:AbortSignal.timeout(20000)});
+    if(!r.ok)throw Error('HTTP '+r.status);
+    return Buffer.from(await r.arrayBuffer());
+  }
+  async function open(){const id=(await call('open')).toString();ids.push(id);return id;}
+  async function send(id,data){const b=Buffer.alloc(data.length+4);b.writeUInt32BE(data.length);Buffer.from(data).copy(b,4);await call('send',id,b);}
+  async function poll(id){const b=await call('poll',id,undefined,'GET');if(b.length<5)throw Error('Empty packet');return b.subarray(4,4+b.readUInt32BE());}
+  try {
+    const ping=await open();await send(ping,[0,3,1,0]);
+    const pong=await poll(ping);if(pong[0]!==0x69||pong[1]!==1)throw Error('Bad ping');
+    const host=await open();await send(host,[0,1,1,0]);const code=await poll(host);
+    if(code[0]!==0||code[1]!==1||code[3]!==7)throw Error('Bad host');
+    const guest=await open();await send(guest,[0,2,1,7,...code.subarray(4,11)]);
+    const hello=await poll(guest);if(hello[0]!==0||hello[1]!==2)throw Error('Bad guest');
+    return 'ok (ping, host, join)';
+  }catch(err){return err.message;}
+  finally{await Promise.all(ids.map(id=>call('close',id).catch(()=>{})));}
+}
+
 // Keep only the two public HTML pages in memory. Revalidate the large
 // game on each launch without retransmitting it when it hasn't changed.
 function page(path) {
-  const raw = readFileSync(path);
+  const html=readFileSync(path,'utf8');
+  const raw=Buffer.from(html.replace(/<head(?:\s[^>]*)?>/i, h=>h+'<script>('+relayClient.toString()+')();</script>'));
   const digest = createHash('sha256').update(raw).digest('hex');
   return {raw, gzip:gzipSync(raw, {level: 2}), etag:'W/"' + digest + '"'};
 }
 const files = new Map([['/',page('dist/index.html')], ['/play/',page('dist/play/index.html')]]);
-const checks = {local:'pending', public:'pending'};
+const checks = {local:'pending', public:'pending', httpLocal:'pending', httpPublic:'pending'};
 function probe(url) {
   return new Promise(resolve => {
     let client, finished = false;
@@ -40,6 +301,7 @@ function probe(url) {
 }
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
+  if (httpRelay(req,res,path)) return;
   if (path === '/relay-health') {
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
@@ -60,6 +322,7 @@ const server = createServer((req, res) => {
   res.end(req.method === 'HEAD' ? undefined : body);
 });
 const lobby = new Lobby();
+const httpRelay = makeHttpRelay(lobby,origin);
 const ws = new WebSocketServer({noServer:true, maxPayload:65552, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {
   const path = req.url.split('?')[0];
@@ -97,7 +360,11 @@ server.listen(port, host, async () => {
   console.log('Hibiki Relay', origin);
   checks.local = await probe('ws://127.0.0.1:' + port + '/relay/');
   console.log('Relay local self-test:', checks.local);
+  checks.httpLocal = await probeHttp('http://127.0.0.1:'+port);
+  console.log('Relay HTTP local self-test:', checks.httpLocal);
   if (onRender) {
+    checks.httpPublic = await probeHttp(origin);
+    console.log('Relay HTTP public self-test:', checks.httpPublic);
     checks.public = await probe(origin.replace(/^http/, 'ws') + '/relay/');
     console.log('Relay public self-test:', checks.public);
   }
