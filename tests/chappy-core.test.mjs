@@ -206,3 +206,40 @@ test('Normal launcher observes only the host handshake and never connects Chappy
   assert.equal(roots.length,1);assert.equal(roots[0].children[0].hidden,false);
   assert.equal(sent.length,0);
 });
+
+test('Plain host orders are remembered before preference and run after selecting no commands',()=>{
+  const b=new c.Companion('ABCDEFG','Host',()=>{}),sent=[];
+  b.state='playing';b.position={x:8.5,y:64,z:8.5,yaw:0,pitch:89};b.send=p=>sent.push(p);
+  b.chat({name:'Host',message:'ついてきて'});
+  assert.equal(b.pendingRequest.message,'ついてきて');
+  assert.equal(b.mode,'stay');
+  b.lastSay=0;b.chat({name:'Host',message:'なし'});
+  assert.equal(b.pendingRequest,null);assert.equal(b.mode,'follow');assert.equal(b.commands,false);
+  b.lastSay=0;b.flushChat();
+  assert.ok(sent.filter(p=>p[1]===1).some(p=>{const r=new c.Reader(p);r.u8();r.vint();return r.string().includes('ついていく');}));
+});
+test('Rapid chat replies are queued and delivered rather than discarded',()=>{
+  const b=new c.Companion('ABCDEFG','Host',()=>{}),sent=[];
+  b.state='playing';b.commands=false;b.send=p=>sent.push(p);
+  b.chat({name:'Host',message:'こんにちは'});
+  b.chat({name:'Host',message:'体力'});
+  b.chat({name:'Host',message:'ありがとう'});
+  assert.equal(sent.length,1);assert.equal(b.chatQueue.length,2);
+  b.lastSay=0;b.flushChat();b.lastSay=0;b.flushChat();
+  assert.equal(sent.length,3);assert.equal(b.chatQueue.length,0);
+});
+test('Chappy lifts its head and faces the owner even when waiting for the command choice',()=>{
+  const b=new c.Companion('ABCDEFG','Host',()=>{});
+  b.state='playing';b.position={x:8.5,y:64,z:8.5,yaw:0,pitch:89};b.send=()=>{};
+  b.players.set('uuid','Host');b.entities.set(1,{uuid:'uuid',x:13.5,y:64,z:8.5});
+  for(let i=0;i<10;i++)b.tick();
+  assert.equal(b.position.pitch,0);assert.equal(b.position.yaw,-90);
+  assert.equal(c.intent('こっち向いて'),'look');
+  b.entities.clear();b.position.pitch=60;b.idleLook();assert.ok(b.position.pitch<60);
+});
+test('Nested player chat works while other players still cannot start work',()=>{
+  assert.deepEqual(c.playerChat(JSON.stringify({text:'',extra:[{translate:'chat.type.text',with:[{text:'Host',color:'green'},{text:'木を切って'}]}]})),{name:'Host',message:'木を切って'});
+  const b=new c.Companion('ABCDEFG','Host',()=>{});b.state='playing';b.commands=false;b.send=()=>{};
+  b.chat({name:'Guest',message:'チャッピー 自立して'});assert.equal(b.auto,false);
+  b.chat({name:'Host',message:'自立して'});assert.equal(b.auto,true);
+});
