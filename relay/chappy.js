@@ -45,8 +45,8 @@
   const key=(x,z)=>x+','+z;
   // Full, safe supporting blocks only. Unknown data, water, lava, slabs,
   // fences, ladders, pressure plates, farmland, ice etc. are not guessed safe.
-  const floorBlocks=new Set([1,2,3,4,5,7,12,13,14,15,16,17,19,20,21,22,23,24,25,35,41,42,43,45,47,48,49,56,57,58,61,62,73,74,79+1,82,84,86,87,88,89,91,97,98,99,100,103,110,112,121,123,124,125,129,133,137,152,153,155,158,159,162,168,169,170,172,173,174,179,181]);
-  const passBlocks=new Set([0,6,31,32,37,38,39,40,50,51-1,59,63,68,78,83,104,105,106,111,115,141,142,175]);
+  const floorBlocks=new Set([1,2,3,4,5,7,12,13,14,15,16,17,19,20,21,22,23,24,25,35,41,42,43,45,47,48,49,56,57,58,61,62,73,74,80,82,84,86,87,89,91,97,98,99,100,103,110,112,121,123,124,125,129,133,137,152,153,155,158,159,162,168,169,170,172,173,174,179,181]);
+  const passBlocks=new Set([0,6,31,32,37,38,39,40,50,59,63,68,83,104,105,106,115,141,142,175]);
   class World {
     constructor(){this.chunks=new Map();}
     clear(){this.chunks.clear();}
@@ -154,7 +154,7 @@
           if(e.candidate)this.candidates.push({candidate:e.candidate.candidate,sdpMLineIndex:e.candidate.sdpMLineIndex||0});
         });
         this.dc=this.pc.createDataChannel('lan');this.dc.binaryType='arraybuffer';
-        this.dc.addEventListener('open',()=>this.channelReady());
+        this.dc.addEventListener('open',()=>{this.channelOpen=true;this.channelReady();});
         this.dc.addEventListener('close',()=>{if(!this.ended)this.stop('ワールドから切断されました');});
         this.dc.addEventListener('message',e=>{
           const n=e.data.byteLength||e.data.size||0;this.pendingBytes+=n;
@@ -176,12 +176,12 @@
       if(type===3){
         if(r.small()!==this.peerId)throw Error('別の接続ID');
         const list=JSON.parse(r.large());for(const c of list)await this.pc.addIceCandidate(c);
-        return;
+        this.iceComplete=true;this.channelReady();return;
       }
       throw Error('未対応のRelay応答 '+type);
     }
     channelReady(){
-      if(this.ended||this.negotiated)return;
+      if(this.ended||this.negotiated||!this.channelOpen||!this.iceComplete)return;
       this.negotiated=true;this.state='login';this.show('プレイヤー Chappy としてログイン中…');
       this.signal.send(bytes(5,short(this.peerId)));this.signal.close();
       setTimeout(()=>{if(!this.ended){this.sentLogin=true;this.send(loginPacket());}},500);
@@ -300,7 +300,7 @@
           if(d<.06)this.path.shift();
           else{
             const x=p.x+dx*step/d,z=p.z+dz*step/d,y=Math.round(p.y);
-            if(this.world.stand(Math.floor(x),y,Math.floor(z))&&this.world.stand(Math.floor(next.x),y,Math.floor(next.z))){
+            if(this.world.stand(Math.floor(x),y,Math.floor(z))&&this.world.stand(Math.floor(next.x),y,Math.floor(next.z))&&[-.29,.29].every(a=>[-.29,.29].every(b=>this.world.stand(Math.floor(x+a),y,Math.floor(z+b))))){
               p.x=x;p.z=z;p.yaw=Math.atan2(-dx,dz)*180/Math.PI;p.pitch=0;
               if(d<=.23)this.path.shift();
             }else this.path=[];
@@ -319,7 +319,7 @@
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
-  function renderStatus(message){if(status)status.textContent=message;if(launch)launch.textContent=bot&&!bot.ended?'退出させる':'AIを呼ぶ';}
+  function renderStatus(message,state){if(status)status.textContent=message;if(launch)launch.textContent=bot&&!bot.ended?'退出させる':'AIを呼ぶ';if(button)button.textContent=state==='playing'?'Chappy ✓':state==='connecting'||state==='login'||state==='loading'?'Chappy …':'Chappy AI';if(panel&&state==='closed'&&hosted)panel.hidden=false;}
   function makePanel(){
     if(button)return;
     const root=document.createElement('div');
