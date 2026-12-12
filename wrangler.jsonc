@@ -1,13 +1,10 @@
 {
-  "name": "hibiki-worlds",
-  "main": "relay/worker.mjs",
+  "name": "hibiki-worlds-18",
   "compatibility_date": "2025-12-01",
-  "workers_dev": true,
-  "preview_urls": false,
-  "build": { "command": "node relay/build.mjs" },
-  "assets": { "directory": "./dist", "run_worker_first": ["/relay", "/relay/*"] },
+  "pages_build_output_dir": "./dist",
   "durable_objects": {
-    "bindings": [{ "name": "RELAY", "class_name": "Relay" }]
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }]
+    "bindings": [
+      { "name": "RELAY", "class_name": "Relay", "script_name": "hibiki-worlds" }
+    ]
+  }
 }
