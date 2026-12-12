@@ -263,8 +263,8 @@ async function probeHttp(base) {
     const ping=await open();await send(ping,[0,3,1,0]);
     const pong=await poll(ping);if(pong[0]!==0x69||pong[1]!==1)throw Error('Bad ping');
     const host=await open();await send(host,[0,1,1,0]);const code=await poll(host);
-    if(code[0]!==0||code[1]!==1||code[3]!==7)throw Error('Bad host');
-    const guest=await open();await send(guest,[0,2,1,7,...code.subarray(4,11)]);
+    if(code[0]!==0||code[1]!==1||code[3]!==5)throw Error('Bad host');
+    const guest=await open();await send(guest,[0,2,1,code[3],...code.subarray(4,4+code[3])]);
     const hello=await poll(guest);if(hello[0]!==0||hello[1]!==2)throw Error('Bad guest');
     return 'ok (ping, host, join)';
   }catch(err){return err.message;}
