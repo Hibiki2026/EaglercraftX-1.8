@@ -162,11 +162,47 @@ test('Building requests reject unsupported sizes, negations and information-only
   assert.ok(j.tasks.some(t=>t.y===68));
 });
 
-test('Normal play leaves WebSocket and all companion state completely untouched',()=>{
+test('Emergency disable and non-play pages leave WebSocket completely untouched',()=>{
   const source=readFileSync(new URL('../relay/chappy.js',import.meta.url),'utf8');
-  for(const search of ['', '?chappy=0', '?foo=1']){
+  for(const location of [{pathname:'/play/',search:'?chappy=0'},{pathname:'/',search:''}]){
     const window={};
-    Object.defineProperty(window,'WebSocket',{get(){throw Error('Normal mode touched WebSocket');},set(){throw Error('Normal mode changed WebSocket');}});
-    runInNewContext(source,{window,location:{pathname:'/play/',search},URLSearchParams});
+    Object.defineProperty(window,'WebSocket',{get(){throw Error('Disabled mode touched WebSocket');},set(){throw Error('Disabled mode changed WebSocket');}});
+    runInNewContext(source,{window,location,URLSearchParams});
   }
+});
+
+test('Normal launcher observes only the host handshake and never connects Chappy without a click',async()=>{
+  const source=readFileSync(new URL('../relay/chappy.js',import.meta.url),'utf8');
+  const sockets=[],roots=[],sent=[];
+  class Socket {
+    constructor(url){this.url=url;this.readyState=1;this.events=new Map();sockets.push(this);}
+    addEventListener(type,fn,options={}){const list=this.events.get(type)||[];list.push({fn,once:options.once});this.events.set(type,list);}
+    async emit(type,event={}){const list=[...(this.events.get(type)||[])];this.events.set(type,list.filter(x=>!x.once));for(const {fn} of list)await fn(event);}
+    send(data){sent.push(data);}
+  }
+  function element(tag){return {tag,style:{},children:[],hidden:false,append(...children){this.children.push(...children);},addEventListener(){}};}
+  const window={WebSocket:Socket,addEventListener(){}};
+  const document={createElement:element,body:{append(el){roots.push(el);}}};
+  const location={pathname:'/play/',search:'',protocol:'https:',host:'example.test',href:'https://example.test/play/'};
+  runInNewContext(source,{window,document,location,URL,URLSearchParams,TextEncoder,TextDecoder,Blob,localStorage:{getItem(){return '';}},console});
+  assert.equal(sockets.length,0);assert.equal(roots.length,0);
+  const other=new window.WebSocket('wss://other.test/relay/');
+  assert.equal(other.events.size,0);
+  const guest=new window.WebSocket('wss://example.test/relay/');
+  const hostFrame=Uint8Array.from([0,1,1,7,65,66,67,68,69,70,71]).buffer;
+  await guest.emit('message',{data:Uint8Array.from([0,2,1,7,65,66,67,68,69,70,71]).buffer});
+  await guest.emit('message',{data:hostFrame});
+  assert.equal(roots.length,0);
+  const host=new window.WebSocket('wss://example.test/relay/');
+  await host.emit('message',{data:hostFrame});
+  assert.equal(roots.length,1);
+  assert.equal(roots[0].children[0].hidden,false);
+  assert.equal(roots[0].children[1].hidden,true);
+  assert.equal(sockets.length,3);assert.equal(sent.length,0);
+  host.readyState=3;await host.emit('close');
+  assert.equal(roots[0].children[0].hidden,true);
+  const next=new window.WebSocket('wss://example.test/relay/');
+  await next.emit('message',{data:hostFrame});
+  assert.equal(roots.length,1);assert.equal(roots[0].children[0].hidden,false);
+  assert.equal(sent.length,0);
 });
