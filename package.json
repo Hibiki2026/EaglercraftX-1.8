@@ -4,7 +4,8 @@
   "type": "module",
   "engines": {"node": ">=22"},
   "scripts": {
-    "start": "node relay/build.mjs && node relay/node.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && node relay/node.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {"ws": "8.23.2"}

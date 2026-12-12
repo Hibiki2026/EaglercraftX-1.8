@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hibiki Worlds | 共有ワールド</title>
+<!-- @home-styles -->
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg width="28" height="30" viewBox="0 0 28 30" aria-hidden="true"><path fill="#a0f9d5" d="M14 0 28 7 14 14 0 7Z"/><path fill="#53dcaf" d="M0 9 13 16V30L0 23Z"/><path fill="#29999a" d="M15 16 28 9V23L15 30Z"/></svg> HIBIKI WORLDS</div>
+<div class="status" role="status"><span id="light"></span><span id="status">中継先を確認中…</span><button id="retry" hidden>再確認</button></div>
+</header>
+<section class="hero">
+<svg class="art" viewBox="0 0 400 240" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs>
+ <g id="island">
+ <path fill="#214b64" d="m0 0 64 32 64-32v30l-16 8v14L80 68v12l-16 8-32-16V54L12 44V30L0 24Z"/>
+ <path fill="#132e4c" d="m64 30 64-30v30l-16 8v14L80 68v12l-16 8Z"/>
+ <path fill="#289b8f" d="m0 0 64 32 64-32v12L64 44 0 12Z"/>
+ <path fill="#6bddaf" d="m0 0 64 32 64-32-64-32Z"/>
+ <path fill="#a5f5b6" d="m16 0 16-8 16 8-16 8zm56 4 16-8 16 8-16 8Z"/>
+ <path fill="#356879" d="m48-8 16 8 16-8v-25H48Z"/>
+ <path fill="#1c8877" d="m38-28 26 13 26-13v-30H38Z"/>
+ <path fill="#2aab87" d="m38-28 26 13v-30L38-58Z"/>
+ <path fill="#89ecc0" d="m38-58 26 13 26-13-26-13Z"/>
+ </g>
+</defs>
+<circle cx="324" cy="55" r="30" fill="#ffda91"/>
+<path fill="#e0ffff" opacity=".35" d="M238 54h18v-6h17v6h20v7h-55ZM58 90h13v-7h20v7h21v6H58ZM348 22h14v-5h12v5h26v5h-52Z"/>
+<path d="M117 168Q170 36 300 105" fill="none" stroke="#d0ffee" stroke-width="3.2" stroke-dasharray="6 9"/>
+<g transform="translate(58 168) scale(.85)"><use href="#island"/></g>
+<g transform="translate(239 123) scale(1.13)"><use href="#island"/></g>
+<g fill="#f7f5c7"><path d="M165 64h4v5h5v4h-5v5h-4v-5h-5v-4h5Z"/><path d="M224 177h3v4h4v3h-4v4h-3v-4h-4v-3h4Z"/></g>
+</svg>
+<h1>ワールドを共有</h1>
+<p>友達と同じページを開いて、7文字のコードで合流しよう。</p>
+<a href="/play/" class="action">ゲームを開く <span aria-hidden="true">▶</span></a>
+<button id="share">招待用URLをコピー</button>
+<input id="link" aria-label="招待用URL" readonly hidden>
+<div id="notice" role="status"></div>
+</section>
+<div class="grid">
+<article>
+<h2><span class="tag">HOST</span>ワールドを開く人</h2>
+<ol><li><b>Singleplayer</b> からワールドを開く。</li><li>一時停止メニューの <b>Invite</b> を押す。</li><li><b>Start Shared World</b> を押し、緑のコードを友達に伝える。</li></ol>
+</article>
+<article>
+<h2><span class="tag">JOIN</span>参加する人</h2>
+<ol><li>友達と違う名前で <b>Singleplayer</b> を開く。</li><li>左上の <b>Join Shared World</b> を押す。</li><li>7文字を入れて <b>Join World</b> を押す。大文字・小文字はどちらでもOK。</li></ol>
+</article>
+</div>
+<div class="foot">共有中はホストの画面を開いたままにしてください。直接接続では相手にIPアドレスが伝わることがあります。コードは知っている相手だけに伝えましょう。</div>
+<details open>
+<summary>ワールドの保存と続きからの遊び方</summary>
+<p>地形や建物、持ち物はホスト側のブラウザに保存されます。終了は <b>Save and Quit to Title</b> を押し、タイトルに戻るまで待ちます。次回は同じ端末・ブラウザ・URLから <b>Singleplayer</b> でワールドを開き、もう一度招待してください。</p>
+<p>プライベートブラウズやサイトデータの削除で消えることがあります。大切なワールドは一覧で選んで <b>Backup</b> からEPK形式で書き出してください。以前のURLから移す場合は <b>Create New World → Load EPK File</b> で読み込めます。</p>
+<div class="row"><span id="saveStatus" role="status">保存先を確認中…</span><button id="protect" class="sub" hidden>自動削除から保護する</button></div>
+</details>
+<details>
+<summary>うまく入れないとき</summary>
+<p>両方の端末が同じURLにいるか確認してください。初回に説明画面が出たら <b>Continue</b> を押します。参加画面の左上にある <b>Network Settings</b> に Hibiki Relay がない場合は <b>Load Defaults</b> で初期設定を読み込み、<b>Refresh</b> を押します。手動の中継先設定がある場合は先に控えてください。</p>
+<p>端末間の直接接続を優先し、つながらない場合は同じサイトの中継を試します。ホストが閉じた部屋のコードは無効です。iPadの画面ロックや別アプリへの切り替えで接続が切れた場合は、新しいコードで参加し直してください。</p>
+</details>
+</main>
+<!-- @home-scripts -->
+</body>
+</html>

@@ -1,0 +1,92 @@
+
+#launch_countdown_screen {
+  box-sizing:border-box; width:100%; height:100%; overflow:auto; display:flex;
+  padding:clamp(12px,4vmin,40px); color:#e8f0fa; background-color:#070b13;
+  background-image:linear-gradient(#52bfff08 1px,transparent 1px),linear-gradient(90deg,#52bfff08 1px,transparent 1px),
+    radial-gradient(ellipse at 15% 0%,#15305999,transparent 60%),radial-gradient(ellipse at 94% 32%,#06374d80,transparent 60%);
+  background-size:32px 32px,32px 32px,cover,cover;
+  font:500 16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",system-ui,sans-serif;
+  -webkit-text-size-adjust:100%; -webkit-user-select:none; user-select:none;
+}
+.lb-window {
+  width:min(100%,680px); margin:auto; border:1px solid #304762; border-radius:17px;
+  background:#0c1524; box-shadow:0 28px 80px #0009; overflow:hidden;
+}
+.lb-bar,.lb-lights,.lb-name,.lb-status,.lb-actions button,.lb-credit { display:flex; align-items:center; }
+.lb-bar {
+  position:relative; justify-content:center; background:#101c2d; min-height:50px;
+  color:#e1f4ff; letter-spacing:.13em; font-size:13px; font-weight:750; border-bottom:1px solid #294159;
+}
+.lb-lights { position:absolute; left:19px; gap:8px }
+.lb-lights i { width:12px; height:12px; background:#ff6059; border-radius:50% }
+.lb-lights i:nth-child(2) { background:#ffbd44 }
+.lb-lights i:last-child { background:#28c840 }
+.lb-name { gap:9px }
+.lb-name span { color:#7edfff }
+.lb-scene { height:clamp(172px,30vh,246px); position:relative; overflow:hidden; background:#122957 }
+.lb-landscape { width:100%; height:100%; display:block }
+.lb-scene h1 {
+  position:absolute; margin:0; inset:0; display:flex; align-items:center;
+  padding-left:clamp(18px,5vw,38px); font-size:clamp(27px,6.8vw,49px); font-weight:820;
+  color:white; line-height:1.12; letter-spacing:-.052em; text-shadow:0 2px 5px #05112670;
+  background:linear-gradient(90deg,#061229ee,#061429a6 48%,transparent 69%);
+}
+.lb-scene h1 span { color:#8eeaff; font-weight:650; margin-left:.28em; letter-spacing:-.04em }
+.lb-controls { padding:24px 32px 18px }
+.lb-status { margin:0; justify-content:space-between; font-size:16px; font-weight:650; min-height:36px }
+.lb-timer { display:flex; align-items:baseline; gap:5px; color:#88e6ff; font-size:14px }
+#launchCountdownNumber { font-size:31px; font-weight:760; line-height:1; font-variant-numeric:tabular-nums }
+.lb-track { margin:11px 0 24px; height:7px; border-radius:6px; background:#22354b; overflow:hidden }
+#launchCountdownProgress { width:0; height:100%; border-radius:inherit; background:#63d9ff; transition:width 50ms linear }
+.lb-actions { display:grid; grid-template-columns:1.4fr 1fr; gap:12px }
+.lb-actions button {
+  justify-content:center; gap:9px; border:1px solid #334c67; color:#d6e8f8;
+  background:#17283d; min-height:52px; padding:0 8px; font:inherit; font-weight:700;
+  border-radius:11px; cursor:pointer; touch-action:manipulation; transition:background-color .13s;
+}
+.lb-actions #skipCountdown { color:#032637; background:#72ddff; border-color:transparent }
+.lb-actions button:focus-visible,.lb-credit a:focus-visible { outline:2px solid white; outline-offset:3px }
+@media(hover:hover) {
+  .lb-actions button:hover { background:#203956 }
+  .lb-actions #skipCountdown:hover { background:#9ceaff }
+  .lb-credit a:hover { color:#b1edff }
+}
+.lb-actions button:active { opacity:.8 }
+.lb-credit { justify-content:space-between; margin-top:19px; font-size:12px; color:#96aec6; font-variant-numeric:tabular-nums }
+.lb-credit a { display:inline-flex; align-items:center; gap:5px; color:#acc5db; text-decoration:none }
+.lb-stars { animation:lb-twinkle 2.5s ease-in-out infinite alternate }
+.lb-waves { animation:lb-ripple 2.8s ease-in-out infinite alternate }
+@keyframes lb-twinkle { to { opacity:.35 } }
+@keyframes lb-ripple { to { transform:translateX(4px); opacity:.64 } }
+@media(max-width:540px) {
+  .lb-controls { padding:18px 18px 14px }
+  .lb-bar { min-height:44px; font-size:11px; letter-spacing:.08em }
+  .lb-lights { left:13px; gap:5px }
+  .lb-lights i { width:9px; height:9px }
+  .lb-name { gap:6px }
+  .lb-scene { height:clamp(152px,43vw,200px) }
+  .lb-scene h1 { align-items:flex-end; padding-bottom:15px; background:linear-gradient(0deg,#06132aee,transparent 62%) }
+  .lb-status { font-size:15px }
+  .lb-track { margin:7px 0 18px }
+  .lb-actions { grid-template-columns:1fr; gap:10px }
+  .lb-actions button { min-height:48px; font-size:15px }
+  .lb-credit { font-size:11px; margin-top:15px }
+}
+@media(max-height:520px) and (min-width:510px) {
+  #launch_countdown_screen { padding:8px 16px }
+  .lb-window { width:min(100%,680px,149vh) }
+  .lb-bar { min-height:34px }
+  .lb-scene { height:clamp(84px,37vh,166px) }
+  .lb-scene h1 { font-size:32px; padding:0 24px; align-items:center }
+  .lb-controls { padding:10px 22px }
+  .lb-status { min-height:29px; font-size:14px }
+  #launchCountdownNumber { font-size:25px }
+  .lb-track { margin:5px 0 12px; height:5px }
+  .lb-actions { grid-template-columns:1.4fr 1fr }
+  .lb-actions button { min-height:44px; font-size:15px }
+  .lb-credit { margin-top:8px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .lb-stars,.lb-waves { animation:none }
+  #launchCountdownProgress,.lb-actions button { transition:none }
+}

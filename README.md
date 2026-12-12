@@ -25,3 +25,7 @@
 Node.js 22以降でリポジトリ直下から `npm ci`、`npm test`、`npm start` を実行すると [ローカル版](http://127.0.0.1:8111/) が起動します。Cloudflareの検証は `npx wrangler dev` です。
 
 Oracle Cloudなどの専用VMを使う場合は、同じNode版を1プロセスで起動し、環境変数 PUBLIC_ORIGIN に公開先のHTTPSオリジンを指定します。WebSocketに対応したTLSリバースプロキシから同じマシンの 127.0.0.1:8111 に転送します。クラウド版とVM版を両方立てる必要はありません。
+
+## ソース構成
+
+通信・起動処理・画面デザインは `client/`、中継サーバーは `relay/`、HTML生成は `scripts/` に分離しています。変更箇所とビルド方法は [構成ガイド](docs/architecture.md) を参照してください。ルートの署名付きオフライン版 `index.html` はそのまま維持しています。
