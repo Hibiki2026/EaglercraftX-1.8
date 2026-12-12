@@ -5,9 +5,9 @@
  */
 (() => {
   'use strict';
-  // Ordinary play must not install any companion hooks or allocate resources.
-  // The host explicitly opens /play/?chappy=1 from the optional launcher.
-  if(typeof window!=='undefined' && (location.pathname!=='/play/' || new URLSearchParams(location.search).get('chappy')!=='1'))return;
+  // The ordinary launcher offers Chappy only after this browser hosts a room.
+  // ?chappy=0 is a fail-safe: no companion hooks, UI, or network activity.
+  if(typeof window!=='undefined' && (location.pathname!=='/play/' || new URLSearchParams(location.search).get('chappy')==='0'))return;
   const enc=new TextEncoder(),dec=new TextDecoder();
   const bytes=(...parts)=>{
     const arr=parts.map(p=>typeof p==='number'?Uint8Array.of(p):new Uint8Array(p));
@@ -1000,6 +1000,12 @@
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
+  function clearHosted(socket){
+    if(hosted?.socket!==socket)return;
+    hosted=null;
+    if(button)button.hidden=true;if(panel)panel.hidden=true;
+    const previous=bot;bot=null;try{previous?.stop();}catch{}
+  }
   function renderStatus(message,state){if(status)status.textContent=message;if(launch)launch.textContent=bot&&!bot.ended?'退出させる':'チャッピーを呼ぶ';if(button)button.textContent=state==='playing'?'Chappy ✓':state==='connecting'||state==='login'||state==='loading'?'Chappy …':'＋ チャッピーを呼ぶ';if(panel&&state==='closed'&&hosted)panel.hidden=false;}
   function makePanel(){
     if(button)return;
@@ -1030,25 +1036,35 @@
       bot=new Companion(hosted.code,name,renderStatus);try{bot.start();panel.hidden=true;}catch(err){bot.stop('接続を開始できません: '+err.message);}
     };
   }
+  // Passive observer: never alter, delay, cancel, or replace a game packet.
+  // Inspect only the first inbound frame of same-origin relay sockets. Room
+  // ping, guest negotiation, paired transport and other servers are unaffected.
   const Original=window.WebSocket;
   if(typeof Original!=='function')return;
-  window.WebSocket=new Proxy(Original,{construct(target,args,newTarget){
-    const socket=Reflect.construct(target,args,newTarget);
-    let url;try{url=new URL(args[0],location.href);}catch{return socket;}
-    if(url.host===location.host&&/^\/relay\/?$/.test(url.pathname)&&typeof socket.addEventListener==='function'){
-      socket.addEventListener('message',async e=>{
-        try{
-          const b=new Uint8Array(e.data instanceof Blob?await e.data.arrayBuffer():e.data);
-          if(b.length>=8&&b[0]===0&&b[1]===1&&b[2]===1&&b[3]===b.length-4){
+  try {
+    window.WebSocket=new Proxy(Original,{construct(target,args,newTarget){
+      const socket=Reflect.construct(target,args,newTarget);
+      try{
+        const url=new URL(args[0],location.href);
+        const scheme=location.protocol==='https:'?'wss:':'ws:';
+        if(url.protocol!==scheme||url.host!==location.host||!/^\/relay\/?$/.test(url.pathname)||url.search||url.hash||typeof socket.addEventListener!=='function')return socket;
+        socket.addEventListener('message',async e=>{
+          try{
+            const data=e.data;
+            if(typeof data==='string'||(data?.byteLength??data?.size??Infinity)>16)return;
+            const b=new Uint8Array(data instanceof Blob?await data.arrayBuffer():data);
+            if(socket.readyState!==1||b.length<9||b[0]!==0||b[1]!==1||b[2]!==1||b[3]!==b.length-4)return;
             const code=dec.decode(b.subarray(4));
             if(!/^[A-Z0-9]{5,12}$/i.test(code))return;
-            hosted={code,socket};makePanel();button.hidden=false;
-            socket.addEventListener('close',()=>{if(hosted?.socket===socket){hosted=null;button.hidden=true;panel.hidden=true;bot?.stop();}});
-          }
-        }catch{}
-      });
-    }
-    return socket;
-  }});
-  window.addEventListener('pagehide',()=>bot?.stop());
+            if(hosted?.socket!==socket&&hosted)clearHosted(hosted.socket);
+            hosted={code,socket};
+            socket.addEventListener('close',()=>clearHosted(socket),{once:true});
+            makePanel();if(button)button.hidden=false;
+          }catch(err){try{clearHosted(socket);}catch{}}
+        },{once:true});
+      }catch{}
+      return socket;
+    }});
+  }catch{}
+  window.addEventListener('pagehide',()=>{try{bot?.stop();}catch{}});
 })();
