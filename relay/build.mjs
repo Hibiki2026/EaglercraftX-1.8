@@ -32,18 +32,25 @@ replaceOnce('</head>', '<script>\n' + theme + '\n</script>\n</head>');
 const companion = readFileSync('relay/chappy.js', 'utf8');
 const touchDisplay = readFileSync('relay/touch-display.js', 'utf8');
 replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n<script>\n' + touchDisplay + '\n</script>\n</head>');
-// The countdown is the sole child of game_frame in the signed offline page.
-// Keep its IDs and existing timers, including the early launch and boot actions.
-const countdown = readFileSync('relay/countdown.html', 'utf8');
+// Stream the interactive launcher before the large embedded resources.
+const countdown = readFileSync('relay/countdown.html','utf8');
 const original = page.match(/<div [^>]*id="launch_countdown_screen">[\s\S]*?<\/div>\s*(?=<\/body>)/);
-if (!original) throw new Error('Cannot find the offline countdown.');
-for (const id of ['launch_countdown_screen', 'gameWillLaunchIn', 'launchCountdownNumber',
-                  'launchCountdownProgress', 'skipCountdown', 'bootMenu']) {
-  if (countdown.split('id="' + id + '"').length !== 2 || !original[0].includes('id="' + id + '"')) {
-    throw new Error('Missing or duplicate countdown control: ' + id);
-  }
+if (!original) throw new Error('Missing launcher');
+const resources = page.match(/<script type="application\/octet-stream"[^>]*>[^<]*<\/script>/g);
+if(resources?.length!==2) throw new Error('Unexpected payload count');
+for(const tag of resources) replaceOnce(tag,'');
+replaceOnce(original[0],countdown+'\n'+resources.join('\n'));
+function section(start,end,replacement){
+  const a=page.indexOf(start), b=page.indexOf(end,a);
+  if(a<0 || b<=a) throw new Error('Unexpected launcher: '+start);
+  replaceOnce(page.slice(a,b),replacement);
 }
-replaceOnce(original[0], countdown);
+section('      var screen = document.getElementById("launch_countdown_screen");',
+        '      document.body.style.backgroundColor','      window.lbStart();\n');
+section('    var number = document.getElementById("launchCountdownNumber");',
+        '    window.addEventListener("error"', '');
+section('    payloadPromise.catch(function(error)', '  }\n  if (document.readyState',
+        '    launch(new URLSearchParams(location.search).get("boot")==="1");\n');
 mkdirSync('dist/play', {recursive:true});
 writeFileSync('dist/play/index.html', page);
 copyFileSync('relay/home.html', 'dist/index.html');
