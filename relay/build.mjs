@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 
-execFileSync(process.execPath, ['--test', 'tests/chappy-core.test.mjs'], {stdio:'inherit'});
+execFileSync(process.execPath, ['--test', 'tests/chappy-core.test.mjs', 'tests/touch-display.test.mjs'], {stdio:'inherit'});
 
 // Adapt only the dedicated site's launcher, keeping the offline file and its
 // signed payload intact. Fail the build if an upstream launcher changes.
@@ -28,7 +28,8 @@ replaceOnce(`      script.onload = function() {
       script.onload = function() {`);
 const transport = readFileSync('relay/transport.js', 'utf8');
 const companion = readFileSync('relay/chappy.js', 'utf8');
-replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n</head>');
+const touchDisplay = readFileSync('relay/touch-display.js', 'utf8');
+replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n<script>\n' + touchDisplay + '\n</script>\n</head>');
 // The countdown is the sole child of game_frame in the signed offline page.
 // Keep its IDs and existing timers, including the early launch and boot actions.
 const countdown = readFileSync('relay/countdown.html', 'utf8');
