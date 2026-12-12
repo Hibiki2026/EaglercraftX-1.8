@@ -20,6 +20,11 @@ function page(path) {
 const files = new Map([['/',page('dist/index.html')], ['/play/',page('dist/play/index.html')]]);
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
+  if (path === '/relay-health') {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(JSON.stringify({ok:true, protocol:1, path:'/relay/', sockets:lobby.sockets.size}));
+  }
   if (path === '/play') return res.writeHead(308, {Location:'/play/'}).end();
   if (!files.has(path) || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404).end();
   const file = files.get(path);
@@ -37,15 +42,23 @@ const server = createServer((req, res) => {
 const lobby = new Lobby();
 const ws = new WebSocketServer({noServer:true, maxPayload:65552, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {
-  if (!['/relay', '/relay/'].includes(req.url) || lobby.sockets.size >= 192 ||
+  const path = req.url.split('?')[0];
+  if (!['/relay', '/relay/'].includes(path) || lobby.sockets.size >= 192 ||
       (req.headers.origin !== origin &&
        (onRender || req.headers.origin !== 'https://hibiki-eaglercraftx-18.onrender.com'))) {
-    return socket.destroy();
+    console.warn('Relay upgrade rejected', path, req.headers.origin === origin ? 'same-origin' : 'origin-mismatch');
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    return;
   }
   ws.handleUpgrade(req, socket, head, client => {
     lobby.attach(client, {role:'new', until:Date.now() + 8000,
       nativeOnly:req.headers.origin !== origin});
-    client.on('message', (buf, binary) => lobby.receive(client, binary ? buf : ''));
+    console.info('Relay upgrade accepted');
+    client.on('message', (buf, binary) => {
+      if (lobby.sockets.get(client)?.role === 'new') console.info('Relay hello', binary ? buf[0] : 'text', binary ? buf[1] : '', buf.length);
+      try { lobby.receive(client, binary ? buf : ''); }
+      catch (err) { console.error('Relay protocol failure', err.name); client.close(1011, 'Protocol failure'); }
+    });
     client.on('close', () => lobby.remove(client));
     client.on('error', () => lobby.remove(client));
     client.on('pong', () => { client.awaitingPong = false; });
