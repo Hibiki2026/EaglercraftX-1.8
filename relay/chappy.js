@@ -78,7 +78,7 @@
   }
   // Bounded A* on known level ground. No teleporting or walking through
   // unknown chunks. Return the closest safely reachable cell when necessary.
-  function route(world,p,target){
+  function route(world,p,target,within=2){
     const x0=Math.floor(p.x),y=Math.round(p.y),z0=Math.floor(p.z);
     if(Math.abs(p.y-y)>0.12||!world.stand(x0,y,z0))return [];
     const tx=Math.floor(target.x),tz=Math.floor(target.z),heur=(x,z)=>Math.abs(x-tx)+Math.abs(z-tz);
@@ -89,7 +89,7 @@
       let i=0;for(let j=1;j<open.length;j++)if(open[j].g+open[j].h<open[i].g+open[i].h)i=j;
       const cur=open.splice(i,1)[0];
       if(cur.h<best.h)best=cur;
-      if(cur.h<=2) {best=cur;break;}
+      if(cur.h<=within) {best=cur;break;}
       for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
         const x=cur.x+dx,z=cur.z+dz,g=cur.g+1,k=key(x,z);
         if(Math.abs(x-x0)>24||Math.abs(z-z0)>24||!world.stand(x,y,z)||(seen.has(k)&&seen.get(k)<=g))continue;
@@ -284,6 +284,78 @@
   }
 
 
+
+  const foods=new Map([[297,5],[320,8],[364,8],[366,6],[350,5],[393,5],[400,8],[424,6],[412,5],[260,4],[360,2],[319,3],[363,3],[349,2],[391,3],[392,1],[411,3],[423,2],[357,2]]);
+  function sameStack(a,b){
+    return !!a&&!!b&&a.id===b.id&&a.damage===b.damage&&a.raw.length===b.raw.length&&a.raw.slice(3).every((n,i)=>n===b.raw[i+3]);
+  }
+  function stackCount(stack,count){
+    if(!stack||count<=0)return null;
+    const raw=stack.raw.slice();raw[2]=count;return {...stack,count,raw};
+  }
+  const totalItem=(inv,pred)=>inv.slice(9,45).reduce((n,s)=>n+(s&&pred(s)?s.count:0),0);
+  function inventoryClickPacket(slot,button,action,mode,old){
+    return packet(0x0e,0,int16(slot),button,int16(action),mode,old?old.raw:[255,255]);
+  }
+  function foodPacket(slot){return packet(8,blockPos(-1,-1,-1),255,slot.raw,0,0,0);}
+  // Plan a real 2x2 recipe, using only actual stacks and an empty result slot.
+  // The crafted stack is taken only after the server supplies its output.
+  function craftPlan(inventory,kind){
+    if(inventory.slice(0,5).some(Boolean))return null;
+    const recipes={planks:{ids:[17,162],cells:[1],output:5,count:4},sticks:{ids:[5],cells:[1,3],output:280,count:4},table:{ids:[5],cells:[1,2,3,4],output:58,count:1}};
+    const recipe=recipes[kind];if(!recipe)return null;
+    const src=inventory.findIndex((s,i)=>i>=9&&i<=44&&s&&recipe.ids.includes(s.id)&&s.count>=recipe.cells.length);
+    if(src<0)return null;
+    const dst=inventory.findIndex((s,i)=>i>=36&&i<=44&&!s);
+    const dest=dst>=0?dst:inventory.findIndex((s,i)=>i>=9&&i<36&&!s);
+    if(dest<0)return null;
+    const steps=[{slot:src,button:0},...recipe.cells.map(slot=>({slot,button:1})),{slot:src,button:0,ifCursor:true},
+      {waitOutput:true,id:recipe.output,count:recipe.count},{slot:0,button:0,consume:recipe.cells},{slot:dest,button:0}];
+    return {kind,steps,recipe,dest,started:Date.now()};
+  }
+  function predictClick(inventory,cursor,step){
+    const i=step.slot,old=inventory[i]||null,changes=[];
+    if(step.mode===2){
+      const dest=36+step.button;
+      if(i<9||i>35||dest<36||dest>44||cursor)return null;
+      changes.push([i,inventory[dest]||null],[dest,old]);
+      return {changes,cursor,expected:null};
+    }
+    if(i===0){
+      if(cursor||!old||!step.consume)return null;
+      for(const slot of step.consume){const ingredient=inventory[slot];if(!ingredient)return null;changes.push([slot,stackCount(ingredient,ingredient.count-1)]);}
+      changes.push([0,null]);return {changes,cursor:old,expected:old};
+    }
+    if(i<1||i>44||i>=5&&i<=8)return null;
+    let nextCursor=cursor,nextSlot=old;
+    if(!cursor&&old){
+      const amount=step.button===1?Math.ceil(old.count/2):old.count;
+      nextSlot=stackCount(old,old.count-amount);nextCursor=stackCount(old,amount);
+    }else if(cursor&&!old){
+      const amount=step.button===1?1:cursor.count;
+      nextSlot=stackCount(cursor,amount);nextCursor=stackCount(cursor,cursor.count-amount);
+    }else if(cursor&&old&&sameStack(cursor,old)){
+      const limit=64,amount=Math.max(0,Math.min(limit-old.count,step.button===1?1:cursor.count));
+      nextSlot=stackCount(old,old.count+amount);nextCursor=stackCount(cursor,cursor.count-amount);
+    }else if(cursor&&old)return null;
+    changes.push([i,nextSlot]);return {changes,cursor:nextCursor,expected:old};
+  }
+  function nearbyNaturalLogs(world,center){
+    const j=makeJob(world,'wood',center,5,'木材');
+    if(!j.tasks)return j;
+    j.tasks=j.tasks.filter(t=>{
+      for(let dy=0;dy<=4;dy++)for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+        if([18,161].includes(world.block(t.x+dx,t.y+dy,t.z+dz)))return true;
+      }
+      return false;
+    });
+    // Start with lower reachable logs; no digging building beams.
+    j.tasks.sort((a,b)=>a.y-b.y||dist(a,center)-dist(b,center));
+    j.tasks.splice(8);j.total=j.tasks.length;return j;
+  }
+  const dangerMobs=new Set([50,51,52,54,55,57,59,60,61,62,65,66,67,68]);
+  const foodMobs=new Set([90,91,92,93,101]);
+
   function commandChoice(message,pending=false){
     const t=message.normalize('NFKC').replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ)/ig,'').replace(/[\s、。,.:：!！?？「」]/g,'').toLowerCase();
     if(/^(?:コマンド|command)(?:は)?(?:あり|有り|有|オン|on|使用する|使って|使う)(?:で|にして|でお願い|お願いします|にする)?$/.test(t))return true;
@@ -324,6 +396,9 @@
     if(/待って|止ま|ついてこない|ストップ|中止|キャンセル|作業やめ|stay|stop/i.test(s))return 'stay';
     if(/作業.*(状況|進捗|どう)|進捗|残り|job status/i.test(s))return 'jobstatus';
     if(/再開|続けて|resume/i.test(s))return 'resume';
+    if(/自立.*(?:なし|オフ|やめ)|自動.*(?:なし|オフ)|auto off/i.test(s))return 'autoOff';
+    if(/自立|サバイバル|自動生活|auto survival/i.test(s))return 'autoOn';
+    if(/持ち物|持ち物確認|インベントリ|inventory/i.test(s))return 'inventory';
     if(/整地|平らに|flatten/i.test(s))return 'flatten';
     if(/家を|建築|小屋|家作|house|build/i.test(s))return 'house';
     if(/足場|床|platform/i.test(s))return 'platform';
@@ -349,6 +424,7 @@
       this.serial=Promise.resolve();this.pendingBytes=0;this.sentLogin=false;
       this.inventory=Array(45).fill(null);this.heldSlot=0;this.job=null;this.workAction=null;
       this.commands=null;this.promptSent=false;this.lastWorkNotice=0;
+      this.auto=false;this.cursor=null;this.inventoryVersions=Array(45).fill(0);this.cursorVersion=0;this.inventoryAction=0;this.invPending=null;this.craft=null;this.invSync=false;this.activeWindow=0;this.pickups=[];this.eating=null;this.lastFoodAttempt=0;this.resourceParent=null;
     }
     show(text){this.update(text,this.state);}
     start(){
@@ -445,6 +521,8 @@
           break;
         }
         case 0x0c:{const eid=r.vint(),uuid=r.uuid();this.entities.set(eid,{uuid,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
+        case 0x0d:{const id=r.vint(),collector=r.vint();this.entities.delete(id);if(collector===this.entityId)this.pickedUp=(this.pickedUp||0)+1;break;}
+        case 0x0e:{const eid=r.vint(),object=r.i8();this.entities.set(eid,{object,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32,spawned:Date.now()});break;}
         case 0x0f:{const eid=r.vint(),mob=r.u8();this.entities.set(eid,{mob,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
         case 0x13:{const n=r.vint();if(n>4096)throw Error('entity count');for(let i=0;i<n;i++)this.entities.delete(r.vint());break;}
         case 0x15:case 0x17:{const e=this.entities.get(r.vint());if(e){e.x+=r.i8()/32;e.y+=r.i8()/32;e.z+=r.i8()/32;}break;}
@@ -460,8 +538,11 @@
           break;
         }
         case 0x09:this.heldSlot=r.u8();break;
-        case 0x2f:{const win=r.i8(),slot=r.u16(),item=readSlot(r);if(win===0&&slot<45)this.inventory[slot]=item;break;}
-        case 0x30:{const win=r.u8(),n=r.u16();if(n>1024)throw Error('inventory size');if(win===0){const inv=Array(45).fill(null);for(let i=0;i<n;i++){const item=readSlot(r);if(i<45)inv[i]=item;}this.inventory=inv;}break;}
+        case 0x2d:{this.activeWindow=r.u8();this.send(packet(0x0d,this.activeWindow));this.activeWindow=0;this.abortInventory('別の画面を閉じたよ。');break;}
+        case 0x2e:{r.u8();this.activeWindow=0;break;}
+        case 0x2f:{const win=r.i8(),slot=r.u16(),item=readSlot(r);if(win===-1&&slot===65535){this.cursor=item;this.cursorVersion++;if(this.invSync)this.invCursorSync=true;}else if(win===0&&slot<45)this.setInv(slot,item);else if(win===-2&&slot<36)this.setInv(slot<9?36+slot:slot,item);if(this.invSync&&this.invItemsSync&&this.invCursorSync)this.invSync=false;break;}
+        case 0x30:{const win=r.u8(),n=r.u16();if(n>1024)throw Error('inventory size');if(win===0){for(let i=0;i<n;i++){const item=readSlot(r);if(i<45)this.setInv(i,item);}if(this.invSync)this.invItemsSync=true;}if(this.invSync&&this.invItemsSync&&this.invCursorSync)this.invSync=false;break;}
+        case 0x32:{const win=r.i8(),action=r.u16(),accepted=!!r.u8();if(win===0)this.inventoryAck(action,accepted);break;}
         case 0x38:{
           const action=r.vint(),n=r.vint();if(n>1024)throw Error('player count');
           for(let i=0;i<n;i++){
@@ -479,6 +560,164 @@
     say(message){
       if(this.state!=='playing'||Date.now()-this.lastSay<900)return;
       this.lastSay=Date.now();this.send(packet(1,str([...message].slice(0,95).join(''))));
+    }
+
+
+    setInv(index,item){this.inventory[index]=item;this.inventoryVersions[index]=(this.inventoryVersions[index]||0)+1;}
+    inventoryClick(step){
+      if(this.invPending||this.invSync||this.activeWindow!==0)return false;
+      const predicted=predictClick(this.inventory,this.cursor,step);if(!predicted)return false;
+      this.inventoryAction=(this.inventoryAction+1)&65535;
+      const action=this.inventoryAction,versions=predicted.changes.map(([i])=>this.inventoryVersions[i]);
+      this.invPending={action,predicted,versions,cursorVersion:this.cursorVersion,deadline:Date.now()+3000};
+      this.send(inventoryClickPacket(step.slot,step.button,action,step.mode||0,predicted.expected));return true;
+    }
+    inventoryAck(action,accepted){
+      const p=this.invPending;if(!p||p.action!==action)return;
+      this.invPending=null;
+      if(!accepted){
+        this.invSync=true;this.invItemsSync=false;this.invCursorSync=false;this.craft=null;
+        this.send(packet(0x0f,0,int16(action),1));
+        this.pauseWork('持ち物の同期がずれたので、ゲーム側の再同期を待つね。');return;
+      }
+      p.predicted.changes.forEach(([i,item],k)=>{if(this.inventoryVersions[i]===p.versions[k])this.setInv(i,item);});
+      if(this.cursorVersion===p.cursorVersion){this.cursor=p.predicted.cursor;this.cursorVersion++;}
+      if(this.craft){this.craft.steps.shift();this.craft.started=Date.now();}
+    }
+    abortInventory(reason){
+      this.craft=null;
+      if(this.invPending){this.invSync=true;this.invItemsSync=false;this.invCursorSync=false;this.invPending=null;}
+      if(reason)this.show(reason);
+    }
+    beginCraft(kind){
+      if(this.craft||this.invPending||this.invSync||this.cursor)return false;
+      const plan=craftPlan(this.inventory,kind);if(!plan)return false;
+      this.craft=plan;this.show('クラフト中：'+({planks:'板材',sticks:'棒',table:'作業台'}[kind]));return true;
+    }
+    swapToHotbar(predicate){
+      if(this.craft||this.invPending||this.invSync||this.cursor)return false;
+      const source=this.inventory.findIndex((s,i)=>i>=9&&i<=35&&s&&predicate(s));
+      if(source<0)return false;
+      let index=this.inventory.slice(36,45).findIndex(s=>!s);if(index<0)index=this.heldSlot||0;
+      return this.inventoryClick({slot:source,button:index,mode:2});
+    }
+    inventoryTick(){
+      if(this.invPending){
+        if(Date.now()>this.invPending.deadline){this.abortInventory('持ち物の応答待ちで停止');this.pauseWork('持ち物の操作が確認できないので作業を止めたよ。');}
+        return true;
+      }
+      if(this.invSync)return true;
+      const c=this.craft;
+      if(c){
+        const step=c.steps[0];
+        if(!step){this.craft=null;this.show('クラフト完了');return true;}
+        if(step.ifCursor&&!this.cursor){c.steps.shift();c.started=Date.now();return true;}
+        if(step.waitOutput){
+          const output=this.inventory[0];
+          if(output&&output.id===step.id&&output.count===step.count){c.steps.shift();c.started=Date.now();}
+          else if(Date.now()-c.started>3500){this.craft=null;this.pauseWork('クラフト結果を確認できなかったよ。材料は持ち物に戻すね。');this.send(packet(0x0d,0));}
+          return true;
+        }
+        if(!this.inventoryClick(step)){this.craft=null;this.pauseWork('クラフトを安全に続けられなかったよ。');this.send(packet(0x0d,0));}
+        return true;
+      }
+      if(this.cursor){
+        const slot=this.inventory.findIndex((s,i)=>i>=9&&i<=44&&!s);
+        if(slot>=0)this.inventoryClick({slot,button:0});
+        return true;
+      }
+      return false;
+    }
+    markPickup(task){
+      if(this.commands===true&&!this.auto&&this.job?.kind!=='wood'&&this.job?.kind!=='mine')return;
+      this.pickups.push({x:task.x+.5,y:task.y+.5,z:task.z+.5,until:Date.now()+18000});
+      this.pickups=this.pickups.slice(-16);
+    }
+    pickupTick(){
+      const now=Date.now();this.pickups=this.pickups.filter(p=>p.until>now);
+      if(!this.pickups.length)return false;
+      let target=null,gap=Infinity;
+      for(const e of this.entities.values())if(e.object===2&&this.pickups.some(p=>dist(e,p)<2.4)){
+        const d=dist(e,this.position);if(d<gap&&d<12){gap=d;target=e;}
+      }
+      if(!target||gap<.85)return false;
+      if(now-(this.lastPickupPlan||0)>650){
+        this.lastPickupPlan=now;this.path=route(this.world,this.position,target,0);
+      }
+      return this.movePath();
+    }
+    eatTick(){
+      if((this.gameMode&7)!==0){this.eating=null;return false;}
+      const now=Date.now();
+      if(this.eating){
+        const a=this.eating;
+        if(this.food>a.food||this.inventory[36+a.slot]?.count<a.count||!this.inventory[36+a.slot]){this.eating=null;this.show('食事完了');return false;}
+        if(now>a.deadline){this.send(digPacket(5,{x:0,y:0,z:0},0));this.eating=null;return false;}
+        return true;
+      }
+      if(this.food>15||now-this.lastFoodAttempt<4500)return false;
+      const item=this.inventory.slice(36,45).map((s,index)=>({s,index})).filter(({s})=>s&&foods.has(s.id)).sort((a,b)=>Math.abs((20-this.food)-foods.get(a.s.id))-Math.abs((20-this.food)-foods.get(b.s.id)))[0];
+      if(!item)return this.swapToHotbar(s=>foods.has(s.id));
+      if(this.workAction)this.cancelAction();
+      this.selectSlot(item.index);this.lastFoodAttempt=now;this.eating={slot:item.index,count:item.s.count,food:this.food,deadline:now+4000};
+      this.send(foodPacket(item.s));this.show('食事中…');return true;
+    }
+    returnFromResources(){
+      if(!this.resourceParent)return false;
+      this.job=this.resourceParent;this.resourceParent=null;this.mode='work';this.path=[];this.show(this.workStatus());return true;
+    }
+    resourceTick(kind){
+      if(kind==='place'){
+        if(this.swapToHotbar(s=>materials.has(s.id)))return true;
+        if(this.beginCraft('planks'))return true;
+        if(this.auto&&!this.resourceParent){
+          const j=nearbyNaturalLogs(this.world,this.position);
+          if(j.tasks?.length){this.resourceParent=this.job;this.job=j;this.job.material=5;this.job.normalOnly=true;this.job.autoResource=true;this.path=[];this.show('建材集め中：原木');return true;}
+        }
+      }else{
+        const id=this.job?.tasks[0]?.expected||1,min=requiredPick(id);
+        if(this.swapToHotbar(s=>pickaxes.get(s.id)>=min))return true;
+      }
+      return false;
+    }
+    survivalTick(){
+      const p=this.position,now=Date.now();
+      if(!this.auto)return false;
+      let threat=null,d=Infinity;
+      for(const e of this.entities.values())if(dangerMobs.has(e.mob)&&dist(p,e)<d){d=dist(p,e);threat=e;}
+      if(threat&&d<(threat.mob===50?8:4.5)){
+        this.cancelAction();
+        if(now-(this.lastEscape||0)>800){
+          this.lastEscape=now;
+          const candidates=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>({x:Math.floor(p.x)+dx*5+.5,y:Math.round(p.y),z:Math.floor(p.z)+dz*5+.5})).filter(t=>dist(t,threat)>d+1);
+          candidates.sort((a,b)=>dist(b,threat)-dist(a,threat));
+          for(const t of candidates){const path=route(this.world,p,t,0);if(path.length){this.path=path;break;}}
+        }
+        this.movePath();if(now-(this.lastDangerMessage||0)>12000){this.lastDangerMessage=now;this.say('敵が近いから、安全な場所へ避難するね。');}
+        return true;
+      }
+      if(this.pickupTick())return true;
+      if(this.mode==='work')return false;
+      if(this.mode!=='auto')return false;
+      if(this.health<=6){if(now-(this.lastWarning||0)>15000){this.lastWarning=now;this.say('体力が少ないよ。安全な所で休むね。');}return true;}
+      if(this.food<=12&&totalItem(this.inventory,s=>foods.has(s.id))===0){
+        let target=null,gap=Infinity;
+        for(const [id,e] of this.entities)if(foodMobs.has(e.mob)&&dist(p,e)<gap&&dist(p,e)<12){target={id,e};gap=dist(p,e);}
+        if(target){
+          if(gap<2.3&&lineClear(this.world,eye(p),{x:target.e.x,y:target.e.y+.7,z:target.e.z})&&now-(this.lastHunt||0)>900){
+            this.lastHunt=now;this.faceTask({x:target.e.x,y:target.e.y+.7,z:target.e.z});this.send(packet(0x0a));this.send(packet(2,vi(target.id),vi(1)));this.markPickup(target.e);return true;
+          }
+          if(now-(this.lastHuntPlan||0)>900){this.lastHuntPlan=now;this.path=route(this.world,p,target.e,1);}
+          if(this.movePath())return true;
+        }
+        if(now-(this.lastWarning||0)>18000){this.lastWarning=now;this.say('食料が足りないよ。安全に取れる食料を探しているよ。');}return true;
+      }
+      if(totalItem(this.inventory,s=>s.id===5)<8&&this.beginCraft('planks'))return true;
+      if(totalItem(this.inventory,s=>logs.has(s.id)||s.id===5)<12&&now-(this.lastAutoJob||0)>12000){
+        this.lastAutoJob=now;const j=nearbyNaturalLogs(this.world,p);
+        if(j.tasks?.length){this.job=j;this.job.normalOnly=true;this.job.autoResource=true;this.mode='work';this.show('自立生活：木材集め');return true;}
+      }
+      return true;
     }
 
     ownerEntity(){
@@ -508,7 +747,7 @@
       this.workAction=null;this.path=[];this.lastPlan=0;
     }
     cancelWork(){
-      this.cancelAction();this.job=null;if(this.mode==='work')this.mode='stay';
+      this.cancelAction();this.job=null;this.resourceParent=null;if(this.mode==='work')this.mode='stay';
     }
     pauseWork(reason){
       this.cancelAction();
@@ -530,9 +769,11 @@
     }
     finishTask(ok,reason=''){
       const j=this.job;if(!j||!j.tasks.length)return;
+      const task=j.tasks[0];if(ok&&task.op==='dig')this.markPickup(task);
       this.cancelAction();j.tasks.shift();if(ok)j.done++;else j.skipped++;
       if(!j.tasks.length){
-        this.mode='stay';j.paused=true;
+        if(this.returnFromResources())return;
+        this.mode=this.auto?'auto':'stay';j.paused=true;
         this.say(j.label+'終了！ '+j.done+'/'+j.total+' 完了。'+(j.skipped?'見送り '+j.skipped+'個。':'全部できたよ。'));
         this.show(this.workStatus());return;
       }
@@ -600,11 +841,11 @@
         }
         return;
       }
-      if(this.commands===true){
-        const cmd=workCommand(task,j.material);
+      if(this.commands===true&&!j.normalOnly){
+        const cmd=workCommand(task,task.material||j.material);
         if(!cmd){this.finishTask(false,'対象外');return;}
         if(now-(this.lastCommand||0)<700)return;
-        this.workAction={task,phase:'command',material:task.op==='place'?j.material:null,deadline:now+4000};
+        this.workAction={task,phase:'command',material:task.op==='place'?(task.material||j.material):null,deadline:now+4000};
         if(!this.command(cmd)){this.pauseWork('コマンドは許可されていないよ。');return;}
         this.lastCommand=now;return;
       }
@@ -618,7 +859,7 @@
       }
       task.unreachableSince=0;this.path=[];
       const item=task.op==='place'?materialFor(this.inventory,j.kind):toolFor(this.inventory,current);
-      if(!item){this.pauseWork(task.op==='place'?'材料がないよ。Chappyに建材を渡して、ホットバーに入れてから「再開」と言ってね。':'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
+      if(!item){if(this.resourceTick(task.op))return;this.pauseWork(task.op==='place'?'材料がないよ。Chappyに建材を渡して、ホットバーに入れてから「再開」と言ってね。':'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
       this.selectSlot(item.index);this.faceTask(interactionPoint.to);
       if(task.op==='dig'){
         this.send(packet(0x0a));this.send(digPacket(0,task,interactionPoint.face));
@@ -643,30 +884,40 @@
       if(!/(?:chappy|チャッピー|ちゃっぴー)/i.test(message))return;
       if(this.commands===null){this.say(this.owner+'、まず「コマンドあり」か「コマンドなし」を選んでね。');return;}
       const action=intent(message);
-      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine'].includes(action)){
+      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine','autoOn','autoOff'].includes(action)){
         if(!isOwner){this.say('操作は '+this.owner+' にお願いしてね。');return;}
+        if(action==='autoOn'||action==='autoOff'){
+          this.auto=action==='autoOn';if(this.auto&&this.mode==='stay')this.mode='auto';else if(!this.auto&&this.mode==='auto')this.mode='stay';
+          if(!this.auto&&this.job?.autoResource){if(!this.returnFromResources())this.cancelWork();}
+          this.say(this.auto?'自立生活を始めるね。食事・木材・クラフト・危険回避を自分で考えるよ。':'自立生活を停止したよ。');this.show(this.auto?'自立生活 ON':'自立生活 OFF');return;
+        }
         if(['flatten','house','platform','wood','mine'].includes(action)){this.startWork(action,message);return;}
         if(action==='resume'){
           if(!this.job||!this.job.tasks.length){this.say('再開できる作業はないよ。');return;}
           this.job.paused=false;this.mode='work';this.lastPlan=0;this.say('作業を再開するね。');this.show(this.workStatus());return;
         }
         if(this.job&&this.job.tasks.length){this.cancelAction();this.job.paused=true;}
+        if(action==='stay')this.auto=false;
         this.mode=action;this.path=[];
         const reply={follow:'了解！安全に歩ける道を探してついていくね。',stay:'ここで待つね。作業は一時停止したよ。',guard:'近くの敵から守るよ。危ない時は知らせるね。'};
         this.say(reply[action]);this.show('参加中・'+({follow:'追従',stay:'待機',guard:'護衛'}[action])+' / '+this.owner);return;
       }
-      if(action==='jobstatus')this.say(this.workStatus());
+      if(action==='inventory'){const inv=this.inventory;this.say('原木 '+totalItem(inv,s=>logs.has(s.id))+'、板材 '+totalItem(inv,s=>s.id===5)+'、食料 '+totalItem(inv,s=>foods.has(s.id))+'、ツルハシ '+totalItem(inv,s=>pickaxes.has(s.id))+'。');}
+      else if(action==='jobstatus')this.say(this.workStatus());
       else if(action==='status')this.say('体力 '+Math.round(this.health)+'/20、満腹度 '+this.food+'/20。'+({stay:'待機中。',follow:'追従中。',guard:'護衛中。',work:'作業中。'}[this.mode]||''));
       else if(action==='coords'&&this.position)this.say('今いる場所は '+[this.position.x,this.position.y,this.position.z].map(Math.floor).join(', ')+' だよ。');
       else if(action==='thanks')this.say('どういたしまして！一緒に遊ぼう。');
       else if(action==='hello')this.say('やっほー、'+name+'！ 何しようか？');
-      else if(action==='unavailable')this.say('今は家・整地・足場・木材集め・採掘ならできるよ。クラフトやアイテム渡しはまだ未対応。');
-      else this.say('「ついてきて」「守って」「整地」「家を建てて」「木を集めて」「採掘」「作業の進捗」などを頼んでね。');
+      else if(action==='unavailable')this.say('家・整地・採掘・木材・板材などのクラフトに対応。道具の本格クラフトとアイテム渡しはまだ未対応だよ。');
+      else this.say('「ついてきて」「守って」「整地」「家を建てて」「木を集めて」「採掘」「作業の進捗」「自立して」などを頼んでね。');
     }
     tick(){
       if(this.ended||this.state!=='playing'||!this.position||this.health<=0)return;
       const p=this.position;
       if(this.commands===null){this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;}
+      if(this.inventoryTick()||this.eatTick()||this.survivalTick()){
+        this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;
+      }
       if(this.mode==='work'){
         if(this.health<=6||this.food<=3)this.pauseWork('体力か満腹度が少ないので作業を休むね。');else this.workTick();
         this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;
@@ -707,7 +958,7 @@
       this.world.clear();this.entities.clear();this.players.clear();this.show(message);
     }
   }
-  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion,commandChoice,makeJob,workSize,workCommand,jobMaterial,readSlot,blockPos,digPacket,placePacket,interaction,workRoute,toolFor,materialFor};return;}
+  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion,commandChoice,makeJob,workSize,workCommand,jobMaterial,readSlot,blockPos,digPacket,placePacket,interaction,workRoute,toolFor,materialFor,craftPlan,predictClick,inventoryClickPacket,foodPacket,nearbyNaturalLogs,totalItem,stackCount};return;}
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
