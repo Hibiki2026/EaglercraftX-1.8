@@ -106,3 +106,56 @@ test('Placement packet preserves the actual inventory slot and signed coordinate
   assert.equal(p.u8(),0);assert.equal(p.vint(),8);assert.deepEqual(p.position(),{x:-28,y:74,z:-234});
   assert.equal(p.u8(),1);assert.deepEqual(c.readSlot(p),slot);
 });
+
+test('Inventory swaps require an acknowledged transaction and preserve real stacks',()=>{
+  const bot=new c.Companion('ABCDEFG','Host',()=>{}),sent=[];
+  bot.send=p=>sent.push(p);bot.state='playing';
+  const log=c.readSlot(new c.Reader([0,17,8,0,0,0]));
+  bot.setInv(9,log);
+  assert.ok(bot.swapToHotbar(s=>s.id===17));
+  assert.equal(bot.inventory[36],null);
+  const action=bot.invPending.action;
+  bot.inventoryAck((action+1)&65535,true);assert.equal(bot.inventory[36],null);
+  bot.inventoryAck(action,true);assert.equal(bot.inventory[9],null);assert.deepEqual(bot.inventory[36],log);
+});
+test('Crafting planks takes actual server output and consumes one log',()=>{
+  const bot=new c.Companion('ABCDEFG','Host',()=>{}),sent=[];
+  bot.send=p=>sent.push(p);bot.state='playing';
+  bot.setInv(9,c.readSlot(new c.Reader([0,17,8,0,0,0])));
+  assert.ok(bot.beginCraft('planks'));
+  for(let i=0;i<3;i++){bot.inventoryTick();assert.ok(bot.invPending);bot.inventoryAck(bot.invPending.action,true);}
+  assert.equal(bot.inventory[9].count,7);assert.equal(bot.inventory[1].count,1);
+  assert.equal(bot.cursor,null);
+  bot.inventoryTick();assert.equal(bot.invPending,null);
+  const output=c.readSlot(new c.Reader([0,5,4,0,0,0]));
+  bot.setInv(0,output);bot.inventoryTick();
+  bot.inventoryTick();assert.ok(bot.invPending);bot.inventoryAck(bot.invPending.action,true);
+  assert.equal(bot.inventory[1],null);assert.deepEqual(bot.cursor,output);
+  bot.inventoryTick();bot.inventoryAck(bot.invPending.action,true);bot.inventoryTick();
+  assert.equal(bot.craft,null);assert.equal(bot.cursor,null);assert.deepEqual(bot.inventory[36],output);
+});
+test('Food use is a regular held-item packet and waits for server health/inventory changes',()=>{
+  const bot=new c.Companion('ABCDEFG','Host',()=>{}),sent=[];
+  bot.send=p=>sent.push(p);bot.state='playing';bot.gameMode=0;bot.food=12;
+  bot.setInv(36,c.readSlot(new c.Reader([1,41,2,0,0,0])));
+  assert.ok(bot.eatTick());assert.equal(bot.food,12);assert.ok(sent.some(p=>p[1]===8));
+  bot.food=17;assert.equal(bot.eatTick(),false);assert.equal(bot.eating,null);
+});
+test('Autonomous survival is opt-in; only the host can enable it and stop disables it',()=>{
+  const bot=new c.Companion('ABCDEFG','Host',()=>{});bot.send=()=>{};bot.state='playing';bot.commands=false;
+  bot.chat({name:'Other',message:'チャッピー 自立して'});assert.equal(bot.auto,false);
+  bot.chat({name:'Host',message:'チャッピー 自立して'});assert.equal(bot.auto,true);assert.equal(bot.mode,'auto');
+  bot.chat({name:'Host',message:'チャッピー 待って'});assert.equal(bot.auto,false);assert.equal(bot.mode,'stay');
+});
+test('Building requests reject unsupported sizes, negations and information-only questions',()=>{
+  const w=workWorld(),center={x:8.5,y:64,z:8.5};
+  assert.equal(c.workSize('１３×１３の家'),13);
+  assert.ok(c.makeJob(w,'house',center,c.workSize('25×25')).error);
+  assert.ok(c.makeJob(w,'house',center,c.workSize('5×7')).error);
+  assert.equal(c.intent('チャッピー 整地できる？'),'help');
+  assert.equal(c.intent('チャッピー 建築しないで'),'stay');
+  assert.equal(c.intent('チャッピー 板材を作って'),'craft');
+  const j=c.makeJob(w,'house',center,7,'窓付きの豪華な家');
+  assert.ok(j.total>80);assert.ok(j.tasks.some(t=>t.material===17));
+  assert.ok(j.tasks.some(t=>t.y===68));
+});
