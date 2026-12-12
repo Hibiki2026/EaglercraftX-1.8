@@ -35,6 +35,7 @@ export function assemble(read) {
   play = replaceOnce(play, launcher[0], launcherTag(startup));
   play = replaceOnce(play, '</head>', '<script>\n' + read('client/network/transport.js') + '\n</script>\n</head>');
   play = replaceOnce(play, '</head>', scriptTag(read('relay/chappy.js')) + '\n</head>');
+  play = replaceOnce(play, '</head>', scriptTag(read('relay/touch-display.js')) + '\n</head>');
 
   play = replaceOnce(play, '<title>EaglercraftX 1.8</title>', '<title>EaglercraftX 1.8 | LINK BASE GAMES</title>');
   const countdown = replaceOnce(read('client/ui/countdown.html'), '<!-- @countdown-styles -->',
