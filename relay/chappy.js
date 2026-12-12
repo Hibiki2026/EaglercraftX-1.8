@@ -145,7 +145,7 @@
     return {id,count,damage,raw:r.b.slice(start,r.i)};
   }
   function workSize(message){
-    const t=message.normalize('NFKC');const m=t.match(/(3|5|7|9|11|13)\s*[xX×＊*]\s*\1(?!\d)/);return m?Number(m[1]):5;
+    const t=message.normalize('NFKC');const m=t.match(/(\d+)\s*[xX×＊*]\s*(\d+)/);return m?(m[1]===m[2]?Number(m[1]):0):5;
   }
   function makeJob(world,kind,center,size=5,message=''){
     const x=Math.floor(center.x),y=Math.round(center.y),z=Math.floor(center.z);
@@ -420,12 +420,14 @@
   }
   function intent(message){
     const s=message.replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ)[、,：:!！?？\s]*/ig,'').trim();
-    if(/待って|止ま|ついてこない|ストップ|中止|キャンセル|作業やめ|stay|stop/i.test(s))return 'stay';
+    if(/待って|止ま|ついてこない|ストップ|中止|キャンセル|作業やめ|しないで|やらないで|掘らないで|壊さないで|建てないで|stay|stop/i.test(s))return 'stay';
     if(/作業.*(状況|進捗|どう)|進捗|残り|job status/i.test(s))return 'jobstatus';
     if(/再開|続けて|resume/i.test(s))return 'resume';
     if(/自立.*(?:なし|オフ|やめ)|自動.*(?:なし|オフ)|auto off/i.test(s))return 'autoOff';
     if(/自立|サバイバル|自動生活|auto survival/i.test(s))return 'autoOn';
     if(/持ち物|持ち物確認|インベントリ|inventory/i.test(s))return 'inventory';
+    if(/(?:できる[?？]|できるの[?？]?|何ができる|できますか|方法を教えて|やり方を教えて)/.test(s))return 'help';
+    if(/(?:クラフト|作って).*(?:板材|棒|作業台)|(?:板材|棒|作業台).*(?:クラフト|作って)/.test(s))return 'craft';
     if(/整地|平らに|flatten/i.test(s))return 'flatten';
     if(/家を|建築|小屋|家作|house|build/i.test(s))return 'house';
     if(/足場|床|platform/i.test(s))return 'platform';
@@ -538,7 +540,7 @@
         case 0x02:{const raw=r.string(),m=playerChat(raw);if(m)this.chat(m);else this.systemChat(raw);break;}
         case 0x06:
           this.health=r.f32();this.food=r.vint();if(this.health<=0){this.pauseWork('死亡したので作業を一時停止');this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
-        case 0x07:this.cancelWork();this.dimension=r.i32();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
+        case 0x07:this.cancelWork();this.abortInventory();this.pickups=[];this.eating=null;this.dimension=r.i32();r.u8();this.gameMode=r.u8();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
         case 0x08:{
           const p={x:r.f64(),y:r.f64(),z:r.f64(),yaw:r.f32(),pitch:r.f32()},f=r.u8(),old=this.position||{x:0,y:0,z:0,yaw:0,pitch:0};
           for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(f&(1<<i))p[k]+=old[k];
@@ -695,8 +697,9 @@
     }
     resourceTick(kind){
       if(kind==='place'){
-        if(this.swapToHotbar(s=>materials.has(s.id)))return true;
+        if(this.swapToHotbar(s=>materials.has(s.id)&&!logs.has(s.id)))return true;
         if(this.beginCraft('planks'))return true;
+        if(this.swapToHotbar(s=>materials.has(s.id)))return true;
         if(this.auto&&!this.resourceParent){
           const j=nearbyNaturalLogs(this.world,this.position);
           if(j.tasks?.length){this.resourceParent=this.job;this.job=j;this.job.material=5;this.job.normalOnly=true;this.job.autoResource=true;this.path=[];this.show('建材集め中：原木');return true;}
@@ -709,7 +712,7 @@
     }
     survivalTick(){
       const p=this.position,now=Date.now();
-      if(!this.auto)return false;
+      if(!this.auto)return (this.mode==='work'||this.mode==='stay')&&this.pickupTick();
       let threat=null,d=Infinity;
       for(const e of this.entities.values())if(dangerMobs.has(e.mob)&&dist(p,e)<d){d=dist(p,e);threat=e;}
       if(threat&&d<(threat.mob===50?8:4.5)){
@@ -911,8 +914,13 @@
       if(!/(?:chappy|チャッピー|ちゃっぴー)/i.test(message))return;
       if(this.commands===null){this.say(this.owner+'、まず「コマンドあり」か「コマンドなし」を選んでね。');return;}
       const action=intent(message);
-      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine','autoOn','autoOff'].includes(action)){
+      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine','autoOn','autoOff','craft'].includes(action)){
         if(!isOwner){this.say('操作は '+this.owner+' にお願いしてね。');return;}
+        if(action==='craft'){
+          const kind=/作業台/.test(message)?'table':/棒/.test(message)?'sticks':'planks';
+          if(this.workAction)this.cancelAction();
+          if(this.beginCraft(kind))this.say('手持ちの材料でクラフトするね。');else this.say('材料か空き枠が足りない、または別の作業中だよ。');return;
+        }
         if(action==='autoOn'||action==='autoOff'){
           this.auto=action==='autoOn';if(this.auto&&this.mode==='stay')this.mode='auto';else if(!this.auto&&this.mode==='auto')this.mode='stay';
           if(!this.auto&&this.job?.autoResource){if(!this.returnFromResources())this.cancelWork();}
@@ -924,7 +932,7 @@
           this.job.paused=false;this.mode='work';this.lastPlan=0;this.say('作業を再開するね。');this.show(this.workStatus());return;
         }
         if(this.job&&this.job.tasks.length){this.cancelAction();this.job.paused=true;}
-        if(action==='stay')this.auto=false;
+        if(action==='stay'){this.auto=false;this.pickups=[];}
         this.mode=action;this.path=[];
         const reply={follow:'了解！安全に歩ける道を探してついていくね。',stay:'ここで待つね。作業は一時停止したよ。',guard:'近くの敵から守るよ。危ない時は知らせるね。'};
         this.say(reply[action]);this.show('参加中・'+({follow:'追従',stay:'待機',guard:'護衛'}[action])+' / '+this.owner);return;
