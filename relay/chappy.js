@@ -119,12 +119,9 @@
     if(/掘って|集め|建て|建築|クラフト|木を|鉱石|作って|渡して/i.test(s))return 'unavailable';
     return 'help';
   }
-  if(typeof window==='undefined'){
-    globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent};
-    return;
-  }
-  if(!/^\/play\/(?:index\.html)?$/.test(location.pathname))return;
-  const relay=(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/relay/';
+  const testMode=typeof window==='undefined';
+  if(!testMode&&!/^\/play\/(?:index\.html)?$/.test(location.pathname))return;
+  const relay=testMode?'ws://localhost/relay/':(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/relay/';
   class Companion {
     constructor(code,owner,update){
       this.code=code;this.owner=owner;this.update=update;this.mode='stay';this.state='connecting';
@@ -316,6 +313,7 @@
       this.world.clear();this.entities.clear();this.players.clear();this.show(message);
     }
   }
+  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion};return;}
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
@@ -344,7 +342,7 @@
       if(bot&&!bot.ended){bot.stop();return;}
       if(!hosted){renderStatus('先に Invite で共有ワールドを開いてね。');return;}
       const name=owner.value.trim();if(name&&!/^[A-Za-z0-9_]{1,16}$/.test(name)){renderStatus('ゲーム内の英数字の名前を入れてね。');return;}
-      bot=new Companion(hosted.code,name,renderStatus);bot.start();panel.hidden=true;
+      bot=new Companion(hosted.code,name,renderStatus);try{bot.start();panel.hidden=true;}catch(err){bot.stop('接続を開始できません: '+err.message);}
     };
   }
   const Original=window.WebSocket;
