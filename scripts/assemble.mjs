@@ -27,21 +27,10 @@ export function assemble(read) {
     ['  // @error-ui\n', 'client/launcher/error-ui.js'],
     ['  // @payload\n', 'client/launcher/payload.js'],
     ['  // @countdown\n', 'client/launcher/countdown.js'],
+    ['    // @launch-buttons\n', 'client/input/launch-buttons.js'],
+    ['    // @error-events\n', 'client/launcher/error-events.js'],
   ]) startup = replaceOnce(startup, anchor, read(file));
 
-  // Keep the script blob available to the integrated server for shared worlds.
-  startup = replaceOnce(startup,
-    `      script.onload = function() {
-        if (gameScriptURL) { URL.revokeObjectURL(gameScriptURL); gameScriptURL = null; }`,
-    `      // The integrated server fetches script.src later, when a world is opened.
-      // Keep the blob valid for the document lifetime (including bfcache restores).
-      window.addEventListener("pagehide", function(event) {
-        if (!event.persisted && gameScriptURL) {
-          URL.revokeObjectURL(gameScriptURL);
-          gameScriptURL = null;
-        }
-      });
-      script.onload = function() {`);
   play = replaceOnce(play, launcher[0], launcherTag(startup));
   play = replaceOnce(play, '</head>', '<script>\n' + read('client/network/transport.js') + '\n</script>\n</head>');
 

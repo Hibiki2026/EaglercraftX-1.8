@@ -21,7 +21,7 @@ test('the signed offline payload is preserved exactly', () => {
 test('all inline executable scripts parse and the expected UI is present', () => {
   for (const html of [home, play]) {
     assert.doesNotMatch(html, /<!-- @(?:home|countdown)-/);
-    for (const m of html.matchAll(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/g)) {
+    for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
       if (!m[1].includes('application/octet-stream')) new Script(m[2]);
     }
   }

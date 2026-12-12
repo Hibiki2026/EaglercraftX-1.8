@@ -4,14 +4,8 @@
     var end = Date.now() + 5000;
     var interval;
     function begin(bootMenu) { clearInterval(interval); launch(bootMenu); }
-    document.getElementById("skipCountdown").addEventListener("click", function() { begin(false); });
-    document.getElementById("bootMenu").addEventListener("click", function() { begin(true); });
-    window.addEventListener("error", function(event) {
-      if (started && stage === "loading" && event.message && !document.querySelector("canvas")) fail(event.error || new Error(event.message));
-    });
-    window.addEventListener("unhandledrejection", function(event) {
-      if (started && stage === "loading" && !document.querySelector("canvas")) fail(event.reason || new Error("不明な起動エラー"));
-    });
+    // @launch-buttons
+    // @error-events
     // Yield to the browser before decoding the large offline payload.
     payloadPromise = new Promise(function(resolve, reject) {
       setTimeout(function() { prepare().then(resolve, reject); }, 0);

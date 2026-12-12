@@ -25,8 +25,15 @@
       script.type = "text/javascript";
       script.src = gameScriptURL;
       script.onerror = function() { fail(new Error("ゲームのJavaScriptを読み込めません。配信サーバーのContent-Security-Policy（script-src）やブラウザの設定を確認してください。")); };
+      // The integrated server fetches script.src later, when a world is opened.
+      // Keep the blob valid for the document lifetime (including bfcache restores).
+      window.addEventListener("pagehide", function(event) {
+        if (!event.persisted && gameScriptURL) {
+          URL.revokeObjectURL(gameScriptURL);
+          gameScriptURL = null;
+        }
+      });
       script.onload = function() {
-        if (gameScriptURL) { URL.revokeObjectURL(gameScriptURL); gameScriptURL = null; }
         if (stage !== "failed") setStage("script-loaded");
       };
       var screen = document.getElementById("launch_countdown_screen");

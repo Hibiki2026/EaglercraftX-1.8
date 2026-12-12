@@ -15,7 +15,9 @@
 | `client/launcher/options.js` | ゲーム起動オプション |
 | `client/launcher/startup.js` | 起動処理・状態管理 |
 | `client/launcher/payload.js` | 署名データと圧縮済みゲームデータの読込・展開 |
-| `client/launcher/countdown.js` | 起動までのカウントダウン・ボタンイベント |
+| `client/launcher/countdown.js` | 起動までのカウントダウン |
+| `client/input/launch-buttons.js` | スキップ・起動メニューのボタン操作 |
+| `client/launcher/error-events.js` | 起動中の例外検知 |
 | `client/launcher/error-ui.js` | 起動エラーの表示 |
 | `relay/protocol.mjs` | 中継通信のプロトコル・部屋管理 |
 | `relay/node.mjs` / `worker.mjs` | Node.js / Cloudflareのサーバー |
@@ -35,7 +37,7 @@ npm start
 ## 変更する場所
 
 - ホーム・起動画面の配置と色、サイズ、レスポンシブ対応: `client/ui/`
-- 起動時間、起動ボタンの処理、初期設定: `client/launcher/`
+- 起動時間、初期設定: `client/launcher/`
 - 共有ワールドの接続や通信: `client/network/` と `relay/`
 - ゲーム内の移動・視点・タッチ操作やHUD: 署名付きコンパイル済みペイロードの内部。現在のリポジトリには元のゲームソースが含まれていない。ゲーム内部の改造は、対応するソースコードからのビルド方法または外側から追加できる操作UIとの連携を検討する。署名済みデータの直接書換えは行わない。
 
