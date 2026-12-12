@@ -27,6 +27,8 @@ replaceOnce(`      script.onload = function() {
       });
       script.onload = function() {`);
 const transport = readFileSync('relay/transport.js', 'utf8');
+const theme = readFileSync('relay/game-theme.js', 'utf8');
+replaceOnce('</head>', '<script>\n' + theme + '\n</script>\n</head>');
 const companion = readFileSync('relay/chappy.js', 'utf8');
 const touchDisplay = readFileSync('relay/touch-display.js', 'utf8');
 replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n<script>\n' + touchDisplay + '\n</script>\n</head>');
