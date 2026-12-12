@@ -4,5 +4,6 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   window.eaglercraftXOptsHints.relays = [
     {addr: relayURL, comment: "Hibiki Relay", primary: true}
   ];
+  window.eaglercraftXOptsHints.lang = "ja_JP";
   window.eaglercraftXOptsHints.checkRelaysForUpdates = false;
 }

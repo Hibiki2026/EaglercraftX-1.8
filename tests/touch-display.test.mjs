@@ -29,3 +29,22 @@ test('Touch hide runs once and preserves the rest of browser settings',()=>{
   launch('?touch=1');assert.match(unpack(store.get('_eaglercraftX.g')),/Opacity:1.0/);
   launch();assert.match(unpack(store.get('_eaglercraftX.g')),/Opacity:1.0/);
 });
+test('Japanese is the default and existing English changes once without resetting other choices',()=>{
+  const source=readFileSync(new URL('../relay/touch-display.js',import.meta.url),'utf8');
+  const config=readFileSync(new URL('../relay/config.js',import.meta.url),'utf8');
+  const location={protocol:'https:',host:'example.org',pathname:'/play/',search:''};
+  const settings={};
+  runInNewContext(config,{window:{eaglercraftXOptsHints:settings},location});
+  assert.equal(settings.lang,'ja_JP');
+  for(const language of ['en_US','fr_FR','ja_JP']){
+    const key='_eaglercraftX.g';
+    const store=new Map([[key,pack('lang:'+language+'\r\nlastServer:日本語\r\n')]]);
+    const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+    const run=()=>runInNewContext(source,{window:{localStorage,pako:codec},location,navigator:{maxTouchPoints:0},URLSearchParams,atob,btoa});
+    run();
+    assert.equal(unpack(store.get(key)),'lang:'+(language==='en_US'?'ja_JP':language)+'\r\nlastServer:日本語\r\n');
+    store.set(key,pack('lang:en_US\n'));
+    run();
+    assert.equal(unpack(store.get(key)),'lang:en_US\n');
+  }
+});

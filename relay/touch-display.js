@@ -47,3 +47,55 @@
     store.setItem(marker,'1');
   }catch{} // A storage/codec error must never interrupt game startup.
 })();
+
+// The launcher default covers new installs. Migrate the previous English
+// default just once, leaving custom languages and future selections alone.
+(() => {
+  // The signed page bundles inflate-only pako. Write one uncompressed
+  // DEFLATE block inside gzip for small settings files, then verify it.
+  function gzipSettings(data) {
+    const n=data.length;
+    if(n>65535) throw new RangeError('Settings too large');
+    let crc=-1;
+    for(const byte of data){
+      crc^=byte;
+      for(let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    const out=new Uint8Array(n+23), view=new DataView(out.buffer);
+    out.set([31,139,8,0,0,0,0,0,0,255,1]);
+    view.setUint16(11,n,true);
+    view.setUint16(13,~n,true);
+    out.set(data,15);
+    view.setUint32(n+15,~crc,true);
+    view.setUint32(n+19,n,true);
+    const check=window.pako.inflate(out);
+    if(check.length!==n || check.some((v,i)=>v!==data[i])) throw new Error('Settings check failed');
+    return out;
+  }
+  if (typeof window==='undefined' || !/^\/play\/(?:index\.html)?$/.test(location.pathname)) return;
+  try {
+    const store=window.localStorage, marker='hibiki.defaultJapanese.v1';
+    if(store.getItem(marker)==='1') return;
+    const key=(window.eaglercraftXOptsHints?.localStorageNamespace || '_eaglercraftX')+'.g';
+    const raw=store.getItem(key);
+    if(raw){
+      if(raw.length>131072) return;
+      const bytes=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
+      if(bytes.length<18 || bytes[0]!==31 || bytes[1]!==139 ||
+        new DataView(bytes.buffer).getUint32(bytes.length-4,true)>262144) return;
+      const data=window.pako.inflate(bytes);
+      if(data.length>262144) return;
+      let text='';
+      for(let i=0;i<data.length;i+=8192) text+=String.fromCharCode(...data.subarray(i,i+8192));
+      const next=text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP');
+      if(next!==text){
+        const packed=gzipSettings(Uint8Array.from(next,c=>c.charCodeAt(0)));
+        let out='';
+        for(let i=0;i<packed.length;i+=8192) out+=String.fromCharCode(...packed.subarray(i,i+8192));
+        if(store.getItem(key)!==raw) return;
+        store.setItem(key,btoa(out));
+      }
+    }
+    store.setItem(marker,'1');
+  } catch {} // Private browsing or unknown data must not block startup.
+})();
