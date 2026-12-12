@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+
+execFileSync(process.execPath, ['--test', 'tests/chappy-core.test.mjs'], {stdio:'inherit'});
 
 // Adapt only the dedicated site's launcher, keeping the offline file and its
 // signed payload intact. Fail the build if an upstream launcher changes.
