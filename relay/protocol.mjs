@@ -115,7 +115,7 @@ export class Lobby {
     }
     if (type === 1) {
       let code;
-      do { code = randomId(7); } while (this.find('host', code));
+      do { code = randomId(5); } while (this.find('host', code));
       this.attach(socket, {role:'host', code, nativeOnly});
       send(socket, [0, 1, 1, ...short(code)]);
       return send(socket, ice);
