@@ -34,6 +34,7 @@ export function assemble(read) {
 
   play = replaceOnce(play, launcher[0], launcherTag(startup));
   play = replaceOnce(play, '</head>', '<script>\n' + read('client/network/transport.js') + '\n</script>\n</head>');
+  play = replaceOnce(play, '</head>', scriptTag(read('client/ui/game-theme.js')) + '\n</head>');
   play = replaceOnce(play, '</head>', scriptTag(read('relay/chappy.js')) + '\n</head>');
   play = replaceOnce(play, '</head>', scriptTag(read('relay/touch-display.js')) + '\n</head>');
 
