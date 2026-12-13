@@ -23,6 +23,7 @@
 @keyframes lb-run{to{transform:translateX(186%)}}
 @media(prefers-reduced-motion:reduce){#lb-meter i{animation:none;width:100%}}
 #lb-card a{display:inline-flex;align-items:center;min-height:40px;color:#8edaff}
+#lb-audio{background:#80dbff;color:#082039;border:0;border-radius:11px;font:inherit;font-weight:700;min-height:44px;padding:8px 14px;cursor:pointer;touch-action:manipulation}
 #lb-card [hidden]{display:none}
 @media(max-height:415px){
  #lb-field{height:clamp(108px,42vh,165px)}
@@ -114,6 +115,7 @@
 <div id="lb-scoreline"><span>星をタップして集めよう</span><output id="lb-points">★ 0</output></div>
 <div id="lb-meter" aria-hidden="true"><i></i></div>
 <footer><span id="gameWillLaunchIn" role="status">データを読み込み中…</span>
+<button type="button" id="lb-audio" hidden>音を有効にして続ける</button>
 <a href="?boot=1" id="bootMenu">起動メニュー</a>
 <a href="#" id="lb-dismiss" hidden>ゲーム画面を表示</a></footer>
 </section>
@@ -131,18 +133,50 @@
     star.style.left=(cell%4+.5)*25+'%';
     star.style.top=(Math.floor(cell/4)+.5)*100/rows+'%';
   }
-  star.onclick=collect;
+  const audio=document.getElementById('lb-audio');
+  const status=document.getElementById('gameWillLaunchIn');
+  let observer,answered=false,closed=false;
+  function mobileLaunch(){
+    return document.querySelector('#game_frame ._eaglercraftX_mobile_launch_client');
+  }
+  function checkSound(){
+    if(closed)return;
+    const mobile=mobileLaunch();
+    if(!mobile && (answered || navigator.userActivation?.hasBeenActive ||
+       !document.querySelector('#game_frame canvas')))return;
+    audio.hidden=false;
+    status.textContent='タップして起動を続けてください';
+  }
+  function unlock(){
+    if(closed || audio.hidden)return;
+    const mobile=mobileLaunch();
+    answered=true;
+    audio.hidden=true;
+    status.textContent='ゲームを準備中…';
+    // Keep the original engine handler in the user's activation task.
+    if(mobile)mobile.click();
+    else for(const type of ['keydown','keyup']){
+      window.dispatchEvent(new KeyboardEvent(type,{code:'Space',key:' ',keyCode:32,which:32,bubbles:true}));
+    }
+  }
+  audio.onclick=unlock;
+  star.onclick=()=>{collect();unlock();};
   for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','touchstart','touchend','keydown','keyup'])
     screen.addEventListener(type,e=>e.stopPropagation());
   const dismiss=document.getElementById('lb-dismiss');
-  let timeout, fallback;
+  let timeout;
   function close(){
-    clearTimeout(timeout);clearTimeout(fallback);
+    closed=true;observer?.disconnect();clearTimeout(timeout);
     screen.remove();
     window.removeEventListener('lb-menu-ready',ready);
     window.removeEventListener('keydown',onKey,true);
   }
-  function onKey(e){ if(e.key==='Delete')close(); }
+  function onKey(e){
+    if(e.key==='Delete')close();
+    else if(e.isTrusted && !audio.hidden && (e.key==='Enter'||e.code==='Space')){
+      e.preventDefault();e.stopImmediatePropagation();unlock();
+    }
+  }
   function ready(){requestAnimationFrame(()=>requestAnimationFrame(close));}
   window.addEventListener('keydown',onKey,true);
   window.addEventListener('lb-menu-ready',ready);
@@ -152,7 +186,9 @@
     if(new URLSearchParams(location.search).get('boot')==='1'){close();return;}
     document.documentElement.appendChild(screen);
     timeout=setTimeout(()=>{dismiss.hidden=false;},12000);
-    fallback=setTimeout(close,30000);
+    observer=new MutationObserver(checkSound);
+    observer.observe(document.body,{childList:true,subtree:true});
+    checkSound();
     document.getElementById('bootMenu').hidden=true;
     if(new URLSearchParams(location.search).get('theme')==='classic')close();
   };
