@@ -18,6 +18,12 @@
   }
   const bright=new Uint8Array(1024).fill(255);
   let mapped=false;
+  // Keep a visible lift even when a candidate grid was detected. A matching
+  // upload alone cannot prove that the active world shader uses that texture.
+  function showLight(){
+    document.body.classList.toggle('lb-lit',enabled);
+    document.body.classList.toggle('lb-grid',enabled && mapped);
+  }
   function intercept(proto){
     if(!proto?.texSubImage2D)return;
     const upload=proto.texSubImage2D;
@@ -27,7 +33,7 @@
          this.canvas.closest?.('#game_frame') && lightGrid(data)){
         if(!mapped){
           mapped=true;
-          document.body.classList.remove('lb-lit');
+          showLight();
         }
         return upload.call(this,target,level,x,y,w,h,format,type,bright);
       }
@@ -42,7 +48,11 @@
   #lb-sun[aria-pressed=true]{background:#85d5ff;color:#06233a;border-color:#d1f1ff}
   #lb-sun:focus-visible{outline:2px solid white}
   #lb-sun span{position:absolute;left:48px;white-space:nowrap;color:#fff;background:#0a1a30ed;border-radius:8px;padding:7px 11px;font:13px system-ui;pointer-events:none}
-  #game_frame.lb-lit canvas:not(.lb-crafting){filter:brightness(2.8) contrast(.87) !important}
+  body.lb-lit canvas:not(.lb-crafting){
+    --lift:brightness(4) contrast(.84);
+    -webkit-filter:var(--lift)!important;filter:var(--lift)!important;
+  }
+  body.lb-lit.lb-grid canvas:not(.lb-crafting){--lift:brightness(1.22) contrast(.94)}
   `;
   document.head.append(style);
   function setup(){
@@ -57,7 +67,7 @@
     const note=button.querySelector('span');
     let timer;
     function apply(){
-      document.body.classList.toggle('lb-lit',enabled && !mapped);
+      showLight();
       button.setAttribute('aria-pressed',String(enabled));
     }
     function toggle(){
