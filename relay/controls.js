@@ -39,6 +39,7 @@
     #lb-pad [hidden]{display:none!important}
     #lb-pad button{color:inherit;font:inherit;background:#10243bee;border:1px solid #527a98;border-radius:13px;min-height:44px;padding:6px 12px;touch-action:manipulation;pointer-events:auto}
     #lb-pad button[aria-pressed=true],#lb-pad button:active{background:#86d6ff;color:#06243e}
+    #lb-settings{position:absolute;top:calc(env(safe-area-inset-top,0px) + 7px);left:var(--left)}
     #lb-tools{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:5px;flex-wrap:wrap;max-width:96%}
     #lb-stick{position:absolute;left:max(var(--left),3vw);bottom:max(calc(var(--bottom) + 54px),11vh);width:clamp(110px,21vmin,172px);aspect-ratio:1;display:grid;place-items:center;pointer-events:auto;touch-action:none}
     #lb-extra{position:absolute;right:max(10px,env(safe-area-inset-right));bottom:calc(var(--bottom) + 58px);display:grid;gap:8px}
@@ -54,6 +55,7 @@
     @media(max-height:490px),(max-width:700px){#lb-actions small{display:none}#lb-pad button{padding:5px 8px;font-size:12px}#lb-tools{flex-direction:column}#lb-stick{bottom:calc(var(--bottom) + 151px)}}
     @media(max-height:430px){#lb-tools{flex-direction:row}#lb-stick{bottom:calc(var(--bottom) + 52px);width:96px}}
     </style>
+    <button type="button" id="lb-settings" title="一時停止メニューを開く">⚙ 設定</button>
     <div id="lb-stick" aria-label="移動スティック"><div id="lb-knob"></div></div>
     <div id="lb-extra"><button id="lb-jump">ジャンプ</button><button id="lb-sneak">しゃがむ</button></div>
     <div id="lb-tools"><button id="lb-move" aria-pressed="true">スティック</button><button id="lb-bag">持ち物</button><button id="lb-craft">配置</button></div>
@@ -73,9 +75,9 @@
     const held=new Set();
     let finger=null,rect,one=false,fromBag=false,tap=null,flash;
     function key(letter,down){
-      const n=letter==='Space'?32:letter==='ShiftLeft'?16:letter.charCodeAt(0);
-      const code=n===16||n===32?letter:'Key'+letter;
-      const e=new KeyboardEvent(down?'keydown':'keyup',{code,key:n===16?'Shift':n===32?' ':letter.toLowerCase(),location:n===16?1:0,keyCode:n,which:n,bubbles:true,cancelable:true});
+      const n=letter==='Escape'?27:letter==='Space'?32:letter==='ShiftLeft'?16:letter.charCodeAt(0);
+      const code=n===27||n===16||n===32?letter:'Key'+letter;
+      const e=new KeyboardEvent(down?'keydown':'keyup',{code,key:n===27?code:n===16?'Shift':n===32?' ':letter.toLowerCase(),location:n===16?1:0,keyCode:n,which:n,bubbles:true,cancelable:true});
       for(const k of ['keyCode','which']) if(e[k]!==n) Object.defineProperty(e,k,{value:n});
       window.dispatchEvent(e);
     }
@@ -146,10 +148,16 @@
       clearTimeout(flash);
       hit.hidden=true;
       slots.hidden=el('actions').hidden=!active;
-      el('tools').hidden=active;
+      el('settings').hidden=el('tools').hidden=active;
       stick.hidden=el("extra").hidden=active||el('bag').hidden;
       el('return').textContent=bag?'閉じる':'操作に戻る';
     }
+    el('settings').onclick=()=>{
+      release();
+      el('settings').blur();
+      key('Escape',true);
+      key('Escape',false);
+    };
     el('bag').onclick=()=>{items(true,true);pressInventory();};
     el('craft').onclick=()=>items(true);
     el('return').onclick=()=>{if(fromBag)pressInventory();items(false);};
