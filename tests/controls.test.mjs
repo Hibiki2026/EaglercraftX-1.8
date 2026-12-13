@@ -40,7 +40,7 @@ test('slot predictions require agreement, reset on close and separate modes',()=
 test('full light replaces only matching light grids while enabled',()=>{
   let sent;
   class GL{canvas={closest:()=>true};texSubImage2D(...args){sent=args[8];}}
-  const gl=new GL();
+  const gl=new GL(),original=gl.texSubImage2D;
   const grid=new Uint8Array(1024);
   for(let i=0;i<256;i++)grid.set([(i%16)*17,0,(i>>4)*17,255],4*i);
   const upload=data=>gl.texSubImage2D(3553,0,0,0,16,16,6408,5121,data);
@@ -51,8 +51,10 @@ test('full light replaces only matching light grids while enabled',()=>{
     location:{pathname:'/play/'},document:{createElement:()=>node,getElementById:()=>null,body:node,head:node},
     Uint8Array,setTimeout(){},clearTimeout(){}
   });
+  assert.equal(gl.texSubImage2D,original);
   events['lb-menu-ready']();upload(grid);assert.equal(sent,grid);
   node.onclick();upload(grid);assert.ok(sent.every(x=>x===255));
   const tile=grid.slice();tile[43]=0;upload(tile);assert.equal(sent,tile);
   node.onclick();upload(grid);assert.equal(sent,grid);
+  assert.equal(gl.texSubImage2D,original);
 });

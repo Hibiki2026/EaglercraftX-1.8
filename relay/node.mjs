@@ -213,7 +213,8 @@ function makeHttpRelay(lobby, origin) {
       if(s.wait){reject(409);return true;}
       s.wait=res;
       res.on('close',()=>{if(s.wait===res){s.wait=null;clearTimeout(s.timer);}});
-      s.timer=setTimeout(()=>flush(s,true),14000);
+      // Incoming frames still flush immediately. Stay below the 25s client timeout.
+      s.timer=setTimeout(()=>flush(s,true),18000);
       flush(s);return true;
     }
     if(action==='close' && post) {
@@ -301,14 +302,46 @@ async function probeBrowser(base) {
     });
   }catch(err){return err.message;}
 }
-// Keep only the two public HTML pages in memory. Revalidate the large
-// game on each launch without retransmitting it when it hasn't changed.
+// Keep the offline build intact. Only the HTTP launcher shares this
+// content-addressed, already gzipped client across UI releases.
+let client;
+function splitClient(html){
+  const tag=/<script type="application\/octet-stream" id="eaglercraftXClientBundle">data:application\/octet-stream;base64,([^<]+)<\/script>/;
+  const match=tag.exec(html);
+  if(!match)throw Error('Missing signed bundle');
+  const raw=Buffer.from(match[1],'base64');
+  if(raw[0]!==31 || raw[1]!==139 || raw.toString('base64')!==match[1])throw Error('Invalid bundle');
+  const hash=createHash('sha256').update(raw).digest();
+  const url='/play/client-'+hash.toString('hex')+'.bin';
+  client={url,raw,etag:'"'+hash.toString('hex')+'"'};
+  html=html.replace(tag,'');
+  const start=html.indexOf('    window.eaglercraftXClientBundle = readPayload(');
+  const end=html.indexOf('    if (bytes.length < 2',start);
+  if(start<0||end<0)throw Error('Unexpected client loader');
+  return html.slice(0,start)+`
+    setStage("downloading","ゲームデータを読み込み中…");
+    const response=await fetch("${url}",{cache:"force-cache",integrity:"sha256-${hash.toString('base64')}"});
+    if(!response.ok)throw Error("ゲームデータを取得できませんでした。再読み込みしてください。");
+    const payload=await response.blob();
+    setStage("decompressing","ゲームデータを展開中…");
+    // The client's signature check and offline export expect the original data URL.
+    const [buffer,bundle]=await Promise.all([payload.arrayBuffer(),new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(payload);
+    })]);
+    window.eaglercraftXClientBundle=bundle;
+    const bytes=new Uint8Array(buffer);
+`+html.slice(end);
+}
 function page(path) {
   let html=readFileSync(path,'utf8');
+  if(path==='dist/play/index.html')html=splitClient(html);
   if(path==='dist/index.html') html=html.replace('WebSocket接続前','HTTPS中継接続前').replace('WebSocket接続済・応答待ち','HTTPS中継接続済・応答待ち');
   const raw=Buffer.from(html.replace(/<head(?:\s[^>]*)?>/i, h=>h+'<script>('+relayClient.toString()+')();</script>'));
   const digest = createHash('sha256').update(raw).digest('hex');
-  return {raw, gzip:gzipSync(raw, {level: 2}), etag:'W/"' + digest + '"'};
+  return {raw, gzip:gzipSync(raw, {level: 9}), etag:'W/"' + digest + '"'};
 }
 const files = new Map([['/',page('dist/index.html')], ['/play/',page('dist/play/index.html')]]);
 const checks = {local:'pending', public:'pending', httpLocal:'pending', httpPublic:'pending', browserLocal:'pending', browserPublic:'pending'};
@@ -340,6 +373,14 @@ const server = createServer((req, res) => {
     return res.end(JSON.stringify({ok:true, protocol:1, path:'/relay/', sockets:lobby.sockets.size, checks}));
   }
   if (path === '/play') return res.writeHead(308, {Location:'/play/'}).end();
+  if(path===client.url && (req.method==='GET'||req.method==='HEAD')){
+    res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+    res.setHeader('Content-Type','application/octet-stream');
+    res.setHeader('ETag',client.etag);
+    if(req.headers['if-none-match']===client.etag)return res.writeHead(304).end();
+    res.setHeader('Content-Length',client.raw.length);
+    return res.end(req.method==='HEAD'?undefined:client.raw);
+  }
   if (!files.has(path) || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(404).end();
   const file = files.get(path);
   res.setHeader('ETag', file.etag);

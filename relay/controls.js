@@ -116,14 +116,18 @@
       lastDirection=neutral;
       finger=null;tap=null;
       setKeys(neutral);
-      knob.style.transform='';
+      if(dx || dy || knob.style.transform)knob.style.transform='';
+      dx=dy=0;
     }
     function steer(e){
       if(e.pointerId!==finger) return;
       const x=e.clientX-rect.left-rect.width/2,y=e.clientY-rect.top-rect.height/2;
       const r=rect.width*.32,distance=Math.hypot(x,y),scale=Math.min(1,r/(distance||1));
-      dx=Math.round(x*scale);dy=Math.round(y*scale);
-      if(frame===null)frame=requestAnimationFrame(paintKnob);
+      const nx=Math.round(x*scale),ny=Math.round(y*scale);
+      if(nx!==dx || ny!==dy){
+        dx=nx;dy=ny;
+        if(frame===null)frame=requestAnimationFrame(paintKnob);
+      }
       const next=directions(x,y,r,distance);
       if(next!==lastDirection){
         lastDirection=next;

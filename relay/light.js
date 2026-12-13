@@ -24,13 +24,14 @@
     document.body.classList.toggle('lb-lit',enabled);
     document.body.classList.toggle('lb-grid',enabled && mapped);
   }
+  const restore=[];
   function intercept(proto){
     if(!proto?.texSubImage2D)return;
     const upload=proto.texSubImage2D;
-    proto.texSubImage2D=function(target,level,x,y,w,h,format,type,data){
+    const wrapped=function(target,level,x,y,w,h,format,type,data){
       if(enabled && w===16 && h===16 && level===0 && x===0 && y===0 &&
          target===3553 && format===6408 && type===5121 && arguments.length===9 &&
-         this.canvas.closest?.('#game_frame') && lightGrid(data)){
+         lightGrid(data) && this.canvas.closest?.('#game_frame')){
         if(!mapped){
           mapped=true;
           showLight();
@@ -39,9 +40,16 @@
       }
       return upload.apply(this,arguments);
     };
+    proto.texSubImage2D=wrapped;
+    restore.push(()=>{if(proto.texSubImage2D===wrapped)proto.texSubImage2D=upload;});
   }
-  intercept(window.WebGL2RenderingContext?.prototype);
-  intercept(window.WebGLRenderingContext?.prototype);
+  function syncUploads(){
+    while(restore.length)restore.pop()();
+    if(!enabled)return;
+    intercept(window.WebGL2RenderingContext?.prototype);
+    intercept(window.WebGLRenderingContext?.prototype);
+  }
+  syncUploads();
   const style=document.createElement('style');
   style.textContent=`
   #lb-sun{position:fixed;z-index:2147482998;left:max(7px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top,0px) + clamp(56px,15vh,112px));border:1px solid #557899;background:#10243bea;color:#bce5ff;width:42px;height:42px;border-radius:14px;display:grid;place-items:center;touch-action:manipulation;padding:0}
@@ -71,7 +79,7 @@
       button.setAttribute('aria-pressed',String(enabled));
     }
     function toggle(){
-      enabled=!enabled; mapped=false;
+      enabled=!enabled; mapped=false;syncUploads();
       apply();
       try {localStorage.setItem(key,enabled?'1':'0');} catch {}
       note.textContent='フルライト '+(enabled?'オン':'オフ');
