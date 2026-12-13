@@ -16,9 +16,9 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   if(quality==='native') return;
   const short=Math.max(1,Math.min(innerWidth,innerHeight));
   const floor=Math.min(native,480/short);
-  const budget=quality==='low'?320000:590000;
+  const budget=320000;
   const scale=Math.sqrt(budget/Math.max(1,innerWidth*innerHeight));
-  const ratio=Math.min(native,Math.max(floor,Math.min(quality==='low'?0.6:0.8,scale)));
+  const ratio=Math.min(native,Math.max(floor,Math.min(0.6,scale)));
   if(ratio<native){
     try { Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio}); }
     catch {} // Browser-managed resolution.
