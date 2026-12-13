@@ -33,7 +33,7 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
 function trackWorldFrames(gl){
   if(!gl?.blitFramebuffer)return;
   const quality=new URLSearchParams(location.search).get('quality');
-  if(quality==='native' || quality==='low')return;
+  const adaptive=quality!=='native' && quality!=='low';
   const base=window.devicePixelRatio;
   const held=new Set();
   let last=0,elapsed=0,count=0,slow=0,stable=0,active=false,until=0;
@@ -90,10 +90,22 @@ function trackWorldFrames(gl){
     }else stable=0;
     elapsed=count=slow=0;
   }
+  // u53 presents its RGBA8 + DEPTH_COMPONENT32F buffer with a full
+  // color-only blit. Let tile GPUs skip storing the expired depth plane.
+  // Other passes (including shader depth copies) still need their depth.
+  const depth=[gl.DEPTH_ATTACHMENT];
+  const discard=typeof gl.invalidateFramebuffer==='function' && gl.canvas;
   const blit=gl.blitFramebuffer;
   gl.blitFramebuffer=function(){
+    const present=arguments[8]===16384 && arguments[9]===9728;
+    if(present && discard && arguments[0]===0 && arguments[1]===0 &&
+       arguments[4]===0 && arguments[5]===0 &&
+       arguments[6]===gl.canvas.width && arguments[7]===gl.canvas.height &&
+       arguments[2]===arguments[6] && arguments[3]===arguments[7]){
+      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,depth);
+    }
     const result=blit.apply(this,arguments);
-    if(arguments[8]===16384 && arguments[9]===9728)sample();
+    if(present && adaptive)sample();
     return result;
   };
 }

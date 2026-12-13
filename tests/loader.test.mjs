@@ -78,3 +78,16 @@ test('slow walking reduces resolution only after sustained delay, menus restore 
   frames(90,60);
   assert.equal(window.devicePixelRatio,1);
 });
+
+test('only the full presentation blit discards depth before copying color',()=>{
+  const calls=[];
+  const gl={canvas:{width:800,height:600},READ_FRAMEBUFFER:36008,DEPTH_ATTACHMENT:36096,
+    invalidateFramebuffer(target,list){calls.push([target,...list]);},
+    blitFramebuffer(...args){calls.push(args[8]);}};
+  const window={devicePixelRatio:1,addEventListener(){}};
+  const context={window,innerWidth:800,innerHeight:600,location:{protocol:'file:',search:''},URLSearchParams,gl};
+  runInNewContext(read('relay/config.js')+'\ntrackWorldFrames(gl);',context);
+  for(const mask of [256,16384])gl.blitFramebuffer(0,0,800,600,0,0,800,600,mask,9728);
+  gl.blitFramebuffer(0,0,400,300,0,0,800,600,16384,9728);
+  assert.deepEqual(calls,[256,[36008,36096],16384,16384]);
+});

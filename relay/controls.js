@@ -1,10 +1,10 @@
 // Touch overlay for the published u53 client. No polling or frame loop.
 (() => {
-  function directions(x,y,radius){
-    const distance=Math.hypot(x,y);
-    if(distance<radius*.19) return [];
-    return [['D'],['D','S'],['S'],['S','A'],['A'],['A','W'],['W'],['W','D']]
-      [(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8];
+  const neutral=[];
+  const sectors=[['D'],['D','S'],['S'],['S','A'],['A'],['A','W'],['W'],['W','D']];
+  function directions(x,y,radius,distance=Math.hypot(x,y)){
+    if(distance<radius*.19) return neutral;
+    return sectors[(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8];
   }
   // Online nearest-neighbor prediction for repeated slot sequences.
   function slotModel(){
@@ -104,17 +104,30 @@
       buttons.clear();
       stopStick();
     }
+    let frame=null,dx=0,dy=0,lastDirection=neutral;
+    function paintKnob(){
+      frame=null;
+      knob.style.transform='translate('+dx+'px,'+dy+'px)';
+    }
     function stopStick(){
+      if(frame!==null)cancelAnimationFrame(frame);
+      frame=null;
+      lastDirection=neutral;
       finger=null;tap=null;
-      setKeys([]);
+      setKeys(neutral);
       knob.style.transform='';
     }
     function steer(e){
       if(e.pointerId!==finger) return;
       const x=e.clientX-rect.left-rect.width/2,y=e.clientY-rect.top-rect.height/2;
-      const r=rect.width*.32,scale=Math.min(1,r/(Math.hypot(x,y)||1));
-      knob.style.transform='translate('+x*scale+'px,'+y*scale+'px)';
-      setKeys(directions(x,y,r));
+      const r=rect.width*.32,distance=Math.hypot(x,y),scale=Math.min(1,r/(distance||1));
+      dx=Math.round(x*scale);dy=Math.round(y*scale);
+      if(frame===null)frame=requestAnimationFrame(paintKnob);
+      const next=directions(x,y,r,distance);
+      if(next!==lastDirection){
+        lastDirection=next;
+        setKeys(next);
+      }
     }
     stick.onpointerdown=e=>{
       if(finger!==null)return;
