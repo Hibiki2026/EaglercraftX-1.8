@@ -28,17 +28,20 @@
   const override=new URLSearchParams(location.search).get('controls');
   if(override==='off'||(override!=='on' && !navigator.maxTouchPoints && !window.matchMedia?.("(any-pointer: coarse)").matches)) return;
 
+  let updatePad;
   function mount(){
     const canvas=document.querySelector('#game_frame canvas');
     if(!canvas || document.getElementById('lb-pad')) return;
     const pad=document.createElement('div');
     pad.id='lb-pad';
+    pad.hidden=true;
     pad.lang='ja';
     pad.innerHTML=`<style>
     #lb-pad{--left:max(8px,env(safe-area-inset-left));--bottom:max(10px,env(safe-area-inset-bottom));position:fixed;inset:0;z-index:2147482997;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;color:white;font:600 13px/1.4 system-ui,sans-serif}
-    #lb-pad [hidden]{display:none!important}
+    #lb-pad[hidden],#lb-pad [hidden]{display:none!important}
     #lb-pad button{color:inherit;font:inherit;background:#10243bee;border:1px solid #527a98;border-radius:13px;min-height:44px;padding:6px 12px;touch-action:manipulation;pointer-events:auto}
     #lb-pad button[aria-pressed=true],#lb-pad button:active{background:#86d6ff;color:#06243e}
+    body #lb-chat-open{left:calc(max(8px,env(safe-area-inset-left)) + 90px)}
     #lb-settings{position:absolute;top:calc(env(safe-area-inset-top,0px) + 7px);left:var(--left)}
     #lb-tools{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:5px;flex-wrap:wrap;max-width:96%}
     #lb-stick{position:absolute;left:max(var(--left),3vw);bottom:max(calc(var(--bottom) + 54px),11vh);width:clamp(110px,21vmin,172px);aspect-ratio:1;display:grid;place-items:center;pointer-events:auto;touch-action:none}
@@ -177,17 +180,20 @@
       key('Escape',true);
       key('Escape',false);
     };
-    el('bag').onclick=()=>{items(true,true);pressInventory();};
+    el('bag').onclick=pressInventory;
     el('craft').onclick=()=>items(true);
-    el('return').onclick=()=>{if(fromBag)pressInventory();items(false);};
+    let closeBag;
+    el('return').onclick=()=>{if(fromBag)closeBag?.();else items(false);};
     el('all').onclick=()=>single(false);
     el('one').onclick=()=>single(true);
-    window.addEventListener('keydown',e=>{
-      if(!e.isTrusted || e.repeat || e.altKey || e.ctrlKey || e.metaKey ||
-         e.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
-      if(!slots.hidden && (e.code==='Escape'||e.code==='KeyE'))items(false);
-      else if(e.code==='KeyE' && !e.defaultPrevented)items(true,true);
-    },true);
+    // Only the actual inventory screen gets slot actions. Key presses can
+    // also occur in search fields, menus, or while the world is loading.
+    updatePad=({view,close})=>{
+      closeBag=close;
+      const inventory=view==='inventory';
+      pad.hidden=view!=='play' && !inventory;
+      items(inventory,inventory);
+    };
     function predict(x,y){
       hint.hidden=true;
       if(assist){
@@ -233,10 +239,10 @@
       pad.addEventListener(type,e=>{e.stopPropagation();if(type==='contextmenu')e.preventDefault();});
     }
     document.body.appendChild(pad);
-    window.removeEventListener('pointerdown',onCanvas,true);
-    window.removeEventListener('touchstart',onCanvas,true);
   }
-  function onCanvas(e){if(e.target.matches?.('#game_frame canvas'))mount();}
-  for(const type of ['pointerdown','touchstart'])window.addEventListener(type,onCanvas,{capture:true,passive:true});
-  window.addEventListener('lb-menu-ready',mount,{once:true});
+  window.addEventListener('lb-game-view',({detail})=>{
+    const {view}=detail;
+    if(!updatePad && (view==='play'||view==='inventory'))mount();
+    updatePad?.(detail);
+  });
 })();

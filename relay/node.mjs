@@ -317,7 +317,7 @@ function splitClient(html){
   client={url,raw,etag:'"'+hash.toString('hex')+'"'};
   html=html.replace(tag,'');
   const loader=terrainLoader(hash.toString('hex'));
-  if(loader)html=html.replace('gameScriptURL = URL.createObjectURL(scriptBlob);',
+  if(loader)html=html.replace('gameScriptURL = URL.createObjectURL(',
     original=>loader+'\n      '+original).replace('LINK BASE <b>GAMES</b>','LINK BASE <b>GAMES</b> · 地形軽量版');
   const start=html.indexOf('    window.eaglercraftXClientBundle = readPayload(');
   const end=html.indexOf('    if (bytes.length < 2',start);

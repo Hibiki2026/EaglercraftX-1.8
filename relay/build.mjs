@@ -1,3 +1,4 @@
+import {inputScript} from './game-input.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -12,6 +13,8 @@ function replaceOnce(anchor, replacement) {
   }
   page = page.replace(anchor, () => replacement);
 }
+replaceOnce('URL.createObjectURL(scriptBlob)', 'URL.createObjectURL(' + inputScript(page) + ')');
+replaceOnce('</head>', '<script>\n' + readFileSync('relay/chat-input.js','utf8') + '\n</script>\n</head>');
 const config = readFileSync('relay/config.js', 'utf8');
 const marker = '// %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%';
 replaceOnce(marker, config + '\n' + marker);

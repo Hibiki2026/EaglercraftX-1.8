@@ -53,6 +53,7 @@
   const style=document.createElement('style');
   style.textContent=`
   #lb-sun{position:fixed;z-index:2147482998;left:max(7px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top,0px) + clamp(56px,15vh,112px));border:1px solid #557899;background:#10243bea;color:#bce5ff;width:42px;height:42px;border-radius:14px;display:grid;place-items:center;touch-action:manipulation;padding:0}
+  #lb-sun[hidden]{display:none!important}
   #lb-sun[aria-pressed=true]{background:#85d5ff;color:#06233a;border-color:#d1f1ff}
   #lb-sun:focus-visible{outline:2px solid white}
   #lb-sun span{position:absolute;left:48px;white-space:nowrap;color:#fff;background:#0a1a30ed;border-radius:8px;padding:7px 11px;font:13px system-ui;pointer-events:none}
@@ -63,10 +64,18 @@
   body.lb-lit.lb-grid canvas:not(.lb-crafting){--lift:brightness(1.22) contrast(.94)}
   `;
   document.head.append(style);
+  let playing=false;
+  window.addEventListener('lb-game-view',({detail})=>{
+    playing=detail.view==='play';
+    const button=document.getElementById('lb-sun');
+    if(button)button.hidden=!playing;
+    else if(playing)setup();
+  });
   function setup(){
     if(document.getElementById('lb-sun'))return;
     const button=document.createElement('button');
     button.id='lb-sun';
+    button.hidden=!playing;
     button.type='button';
     button.title='フルライト (Alt + L)';
     button.setAttribute('aria-label','フルライト');
