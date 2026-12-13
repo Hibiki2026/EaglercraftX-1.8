@@ -17,17 +17,20 @@ test('interactive loading precedes both original signed tags and starts without 
     if(!m[1].includes('octet-stream')) new Script(m[2]);
   }
 });
-test('small displays keep a minimum buffer and native quality remains available',()=>{
+test('HUD keeps CSS resolution by default, with explicit low and native overrides',()=>{
   function ratio(innerWidth,innerHeight,devicePixelRatio,search=''){
     const window={devicePixelRatio,eaglercraftXOptsHints:{}};
     runInNewContext(read('relay/config.js'),{window,innerWidth,innerHeight,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search}});
     return window.devicePixelRatio;
   }
-  assert.equal(ratio(768,1024,2),0.625);
+  assert.equal(ratio(768,1024,2),1);
   assert.equal(ratio(320,568,3),1.5);
   assert.equal(ratio(1024,768,2,'?quality=native'),2);
-  assert.equal(ratio(1440,900,1),ratio(1440,900,1,'?quality=low'));
-  assert.equal(ratio(1000,800,2),0.6);
+  assert.equal(ratio(1440,900,1),1);
+  assert.equal(ratio(1000,800,2),1);
+  assert.equal(ratio(1024,768,2),1);
+  assert.equal(ratio(1024,768,2,'?quality=low'),0.625);
+  assert.equal(ratio(1920,1080,0.9),0.9);
   assert.ok(ratio(1440,900,1,'?quality=low')<0.54);
 });
 

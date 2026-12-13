@@ -18,7 +18,10 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   const floor=Math.min(native,480/short);
   const budget=320000;
   const scale=Math.sqrt(budget/Math.max(1,innerWidth*innerHeight));
-  const ratio=Math.min(native,Math.max(floor,Math.min(0.6,scale)));
+  // The HUD shares the world framebuffer. Sub-CSS resolution distorts
+  // bitmap glyphs when the client upscales with nearest-neighbor sampling.
+  const low=Math.max(floor,Math.min(0.6,scale));
+  const ratio=Math.min(native,quality==='low'?low:Math.max(1,floor));
   if(ratio<native){
     try { Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio}); }
     catch {} // Browser-managed resolution.
