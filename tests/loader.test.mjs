@@ -23,10 +23,11 @@ test('small displays keep a minimum buffer and native quality remains available'
     runInNewContext(read('relay/config.js'),{window,innerWidth,innerHeight,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search}});
     return window.devicePixelRatio;
   }
-  assert.equal(ratio(768,1024,2),1);
+  assert.equal(ratio(768,1024,2),0.8);
   assert.equal(ratio(320,568,3),1.5);
   assert.equal(ratio(1024,768,2,'?quality=native'),2);
-  assert.equal(ratio(1440,900,1),1);
+  assert.ok(ratio(1440,900,1)<0.7);
+  assert.ok(ratio(1440,900,1,'?quality=low')<0.54);
 });
 
 test('only the game WebGL context switches to synchronized presentation',()=>{

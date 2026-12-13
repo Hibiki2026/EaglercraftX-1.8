@@ -60,10 +60,11 @@ test('terrain profile updates old defaults once without changing input or worlds
   const old=pack('renderDistance:8\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n');
   store.set(key,old);
   run('?quality=native');
-  assert.equal(store.get(key),old);
+  assert.match(unpack(store.get(key)),/fov:1.0/);
+  assert.match(unpack(store.get(key)),/renderDistance:8/);
   run();
   const result=unpack(store.get(key));
-  assert.ok(result.startsWith('renderDistance:3\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n'));
+  assert.ok(result.startsWith('renderDistance:2\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n'));
   assert.match(result,/enableVsyncEag:true/);
   assert.equal(store.get('other'),'keep');
   store.set(key,old);
@@ -71,5 +72,5 @@ test('terrain profile updates old defaults once without changing input or worlds
   assert.equal(store.get(key),old);
   store.clear();
   run();
-  assert.match(unpack(store.get(key)),/renderDistance:3/);
+  assert.match(unpack(store.get(key)),/renderDistance:2/);
 });

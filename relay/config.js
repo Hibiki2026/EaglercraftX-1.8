@@ -8,16 +8,20 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   window.eaglercraftXOptsHints.checkRelaysForUpdates = false;
 }
 
-// Match the game's drawing buffer and pointer conversion on Retina screens.
-// Keep enough pixels for the menu on narrow phones. ?quality=native opts out.
+// Keep input and canvas coordinates on the same scale. No per-frame resizing.
 (() => {
-  if(!(window.devicePixelRatio>1) || new URLSearchParams(location.search).get('quality')==='native') return;
   const native=window.devicePixelRatio;
+  if (!native) return;
+  const quality=new URLSearchParams(location.search).get('quality');
+  if(quality==='native') return;
   const short=Math.max(1,Math.min(innerWidth,innerHeight));
-  const ratio=Math.min(native,Math.max(1,480/short));
+  const floor=Math.min(native,480/short);
+  const budget=quality==='low'?320000:590000;
+  const scale=Math.sqrt(budget/Math.max(1,innerWidth*innerHeight));
+  const ratio=Math.min(native,Math.max(floor,Math.min(quality==='low'?0.6:0.8,scale)));
   if(ratio<native){
     try { Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio}); }
-    catch {} // Use the native resolution when this property is read-only.
+    catch {} // Browser-managed resolution.
   }
 })();
 

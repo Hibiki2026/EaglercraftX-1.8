@@ -65,14 +65,29 @@
     } else if (hash===0x59c81228) {
       finishBoot();
       window.dispatchEvent(new Event('lb-menu-ready'));
-      for (const [y,edge,fill] of [[46,'#26384b','#122033'],[66,'#385875','#1a3048'],[86,'#79caff','#245988']]) {
+      // The game slices the left and right halves for short buttons.
+      // Keep horizontal stretches solid and leave the adjacent HUD intact.
+      function tile(x,y,width,height,r,color){
+        ctx.fillStyle=color;
+        ctx.beginPath();
+        if(ctx.roundRect) ctx.roundRect(x,y,width,height,r);
+        else ctx.rect(x,y,width,height);
+        ctx.fill();
+      }
+      for (const [y,edge,fill] of [[46,'#27384c','#101e2f'],[66,'#41658a','#142d49'],[86,'#89d8ff','#15578a']]) {
         ctx.clearRect(0,y,200,20);
-        ctx.fillStyle=edge;
-        ctx.fillRect(0,y+1,200,18);
-        ctx.fillRect(1,y,198,20);
-        ctx.fillStyle=fill;
-        ctx.fillRect(1,y+2,198,16);
-        ctx.fillRect(2,y+1,196,18);
+        tile(0,y,200,20,5,edge);
+        tile(1,y+1,198,18,4,fill);
+      }
+      // Language shortcut in the two widget states.
+      for(const y of [106,126]){
+        ctx.clearRect(0,y,20,20);
+        tile(0,y,20,20,5,y===106?'#142d49':'#15578a');
+        ctx.strokeStyle='#95dfff';
+        ctx.lineWidth=1.1;
+        ctx.beginPath();ctx.arc(10,y+10,6,0,Math.PI*2);ctx.stroke();
+        ctx.beginPath();ctx.ellipse(10,y+10,2.5,6,0,0,Math.PI*2);
+        ctx.moveTo(4,y+10);ctx.lineTo(16,y+10);ctx.stroke();
       }
     } else if (scenery.has(hash)) {
       ctx.fillStyle='rgba(4,20,47,.81)';

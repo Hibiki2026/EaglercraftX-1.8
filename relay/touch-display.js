@@ -76,10 +76,12 @@
   try {
     const store=window.localStorage, marker='hibiki.defaultJapanese.v1';
     const languagePending=store.getItem(marker)!=='1';
-    const perfMarker='hibiki.smoothFrames.v1';
+    const perfMarker='hibiki.smoothFrames.v2';
+    const fovMarker='hibiki.wideView.v1';
+    const wide=window.eaglercraftXOptsHints?.finishOnSwap===false && store.getItem(fovMarker)!=='1';
     const tune=store.getItem(perfMarker)!=='1' && window.eaglercraftXOptsHints?.finishOnSwap===false
       && new URLSearchParams(location.search).get('quality')!=='native';
-    if(!languagePending && !tune) return;
+    if(!languagePending && !tune && !wide) return;
     const key=(window.eaglercraftXOptsHints?.localStorageNamespace || '_eaglercraftX')+'.g';
     const raw=store.getItem(key);
     let text='';
@@ -94,11 +96,14 @@
       if(!/^(?:lang|renderDistance|mouseSensitivity|touchControlOpacity|version|key_key\.forward):/m.test(text) || text.includes('\0')) return;
     }
     let next=languagePending ? text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP') : text;
-    if(tune){
+    if(tune || wide){
       // Once per profile. Keep smaller distances, quieter particles and lower caps.
-      const profile={renderDistance:3,particles:1,renderClouds:false,entityShadows:false,
+      const profile=tune?{renderDistance:2,particles:2,renderClouds:false,entityShadows:false,
         fancyGraphics:false,ao:0,enableDynamicLights:false,shaders:false,
-        maxFps:60,enableVsyncEag:true,chunkFix:true};
+        maxFps:60,enableVsyncEag:true,chunkFix:true,fxaa:0,
+        mipmapLevels:1,customSkyOF:false,allowBlockAlternatives:false}:{};
+      // u53 stores (degrees - 70) / 40. Keep independent of quality changes.
+      if(wide) profile.fov='1.0';
       for(const [key,initial] of Object.entries(profile)){
         const pattern=new RegExp('^'+key+':([^\\r\\n]*)','m');
         const old=next.match(pattern);
@@ -120,5 +125,6 @@
     }
     if(languagePending) store.setItem(marker,'1');
     if(tune) store.setItem(perfMarker,'1');
+    if(wide) store.setItem(fovMarker,'1');
   } catch {} // Private browsing or unknown data must not block startup.
 })();
