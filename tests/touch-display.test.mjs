@@ -48,3 +48,28 @@ test('Japanese is the default and existing English changes once without resettin
     assert.equal(unpack(store.get(key)),'lang:en_US\n');
   }
 });
+
+test('terrain profile updates old defaults once without changing input or worlds',()=>{
+  const source=readFileSync(new URL('../relay/touch-display.js',import.meta.url),'utf8');
+  const key='_eaglercraftX.g';
+  const store=new Map([['hibiki.defaultJapanese.v1','1'],['other','keep']]);
+  const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+  const run=(search='')=>runInNewContext(source,{
+    window:{localStorage,pako:{inflate:codec.inflate},eaglercraftXOptsHints:{finishOnSwap:false}},
+    location:{pathname:'/play/',search},navigator:{maxTouchPoints:0},URLSearchParams,atob,btoa});
+  const old=pack('renderDistance:8\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n');
+  store.set(key,old);
+  run('?quality=native');
+  assert.equal(store.get(key),old);
+  run();
+  const result=unpack(store.get(key));
+  assert.ok(result.startsWith('renderDistance:3\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n'));
+  assert.match(result,/enableVsyncEag:true/);
+  assert.equal(store.get('other'),'keep');
+  store.set(key,old);
+  run();
+  assert.equal(store.get(key),old);
+  store.clear();
+  run();
+  assert.match(unpack(store.get(key)),/renderDistance:3/);
+});

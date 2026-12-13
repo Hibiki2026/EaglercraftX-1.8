@@ -75,27 +75,50 @@
   if (typeof window==='undefined' || !/^\/play\/(?:index\.html)?$/.test(location.pathname)) return;
   try {
     const store=window.localStorage, marker='hibiki.defaultJapanese.v1';
-    if(store.getItem(marker)==='1') return;
+    const languagePending=store.getItem(marker)!=='1';
+    const perfMarker='hibiki.smoothFrames.v1';
+    const tune=store.getItem(perfMarker)!=='1' && window.eaglercraftXOptsHints?.finishOnSwap===false
+      && new URLSearchParams(location.search).get('quality')!=='native';
+    if(!languagePending && !tune) return;
     const key=(window.eaglercraftXOptsHints?.localStorageNamespace || '_eaglercraftX')+'.g';
     const raw=store.getItem(key);
-    if(raw){
+    let text='';
+    if(raw!==null){
       if(raw.length>131072) return;
       const bytes=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
       if(bytes.length<18 || bytes[0]!==31 || bytes[1]!==139 ||
         new DataView(bytes.buffer).getUint32(bytes.length-4,true)>262144) return;
       const data=window.pako.inflate(bytes);
       if(data.length>262144) return;
-      let text='';
       for(let i=0;i<data.length;i+=8192) text+=String.fromCharCode(...data.subarray(i,i+8192));
-      const next=text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP');
-      if(next!==text){
+      if(!/^(?:lang|renderDistance|mouseSensitivity|touchControlOpacity|version|key_key\.forward):/m.test(text) || text.includes('\0')) return;
+    }
+    let next=languagePending ? text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP') : text;
+    if(tune){
+      // Once per profile. Keep smaller distances, quieter particles and lower caps.
+      const profile={renderDistance:3,particles:1,renderClouds:false,entityShadows:false,
+        fancyGraphics:false,ao:0,enableDynamicLights:false,shaders:false,
+        maxFps:60,enableVsyncEag:true,chunkFix:true};
+      for(const [key,initial] of Object.entries(profile)){
+        const pattern=new RegExp('^'+key+':([^\\r\\n]*)','m');
+        const old=next.match(pattern);
+        let value=initial;
+        if(old){
+          const n=Number(old[1]);
+          if(key==='renderDistance' && n===2 || key==='particles' && n===2 ||
+             key==='maxFps' && n>=10 && n<60) value=n;
+          next=next.replace(pattern,key+':'+value);
+        } else next+=(next && !next.endsWith('\n')?'\n':'')+key+':'+value+'\n';
+      }
+    }
+    if(next!==text){
         const packed=gzipSettings(Uint8Array.from(next,c=>c.charCodeAt(0)));
         let out='';
         for(let i=0;i<packed.length;i+=8192) out+=String.fromCharCode(...packed.subarray(i,i+8192));
         if(store.getItem(key)!==raw) return;
         store.setItem(key,btoa(out));
-      }
     }
-    store.setItem(marker,'1');
+    if(languagePending) store.setItem(marker,'1');
+    if(tune) store.setItem(perfMarker,'1');
   } catch {} // Private browsing or unknown data must not block startup.
 })();
