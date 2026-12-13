@@ -81,7 +81,9 @@
     const wide=window.eaglercraftXOptsHints?.finishOnSwap===false && store.getItem(fovMarker)!=='1';
     const tune=store.getItem(perfMarker)!=='1' && window.eaglercraftXOptsHints?.finishOnSwap===false
       && new URLSearchParams(location.search).get('quality')!=='native';
-    if(!languagePending && !tune && !wide) return;
+    const lookMarker='hibiki.lookSpeed.v1';
+    const fastLook=window.eaglercraftXOptsHints?.finishOnSwap===false && store.getItem(lookMarker)!=='1';
+    if(!languagePending && !tune && !wide && !fastLook) return;
     const key=(window.eaglercraftXOptsHints?.localStorageNamespace || '_eaglercraftX')+'.g';
     const raw=store.getItem(key);
     let text='';
@@ -96,7 +98,7 @@
       if(!/^(?:lang|renderDistance|mouseSensitivity|touchControlOpacity|version|key_key\.forward):/m.test(text) || text.includes('\0')) return;
     }
     let next=languagePending ? text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP') : text;
-    if(tune || wide){
+    if(tune || wide || fastLook){
       // Once per profile. Keep smaller distances, quieter particles and lower caps.
       const profile=tune?{renderDistance:2,particles:2,renderClouds:false,entityShadows:false,
         fancyGraphics:false,ao:0,enableDynamicLights:false,shaders:false,
@@ -104,12 +106,14 @@
         mipmapLevels:1,customSkyOF:false,allowBlockAlternatives:false}:{};
       // u53 stores (degrees - 70) / 40. Keep independent of quality changes.
       if(wide) profile.fov='1.0';
+      if(fastLook) profile.mouseSensitivity=0.68;
       for(const [key,initial] of Object.entries(profile)){
         const pattern=new RegExp('^'+key+':([^\\r\\n]*)','m');
         const old=next.match(pattern);
         let value=initial;
         if(old){
           const n=Number(old[1]);
+          if(key==='mouseSensitivity' && n>=0.68) continue;
           if(key==='renderDistance' && n===2 || key==='particles' && n===2 ||
              key==='maxFps' && n>=10 && n<60) value=n;
           next=next.replace(pattern,key+':'+value);
@@ -126,5 +130,6 @@
     if(languagePending) store.setItem(marker,'1');
     if(tune) store.setItem(perfMarker,'1');
     if(wide) store.setItem(fovMarker,'1');
+    if(fastLook) store.setItem(lookMarker,'1');
   } catch {} // Private browsing or unknown data must not block startup.
 })();

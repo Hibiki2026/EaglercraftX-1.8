@@ -49,7 +49,7 @@ test('Japanese is the default and existing English changes once without resettin
   }
 });
 
-test('terrain profile updates old defaults once without changing input or worlds',()=>{
+test('terrain profile updates old defaults once while preserving other settings',()=>{
   const source=readFileSync(new URL('../relay/touch-display.js',import.meta.url),'utf8');
   const key='_eaglercraftX.g';
   const store=new Map([['hibiki.defaultJapanese.v1','1'],['other','keep']]);
@@ -64,7 +64,7 @@ test('terrain profile updates old defaults once without changing input or worlds
   assert.match(unpack(store.get(key)),/renderDistance:8/);
   run();
   const result=unpack(store.get(key));
-  assert.ok(result.startsWith('renderDistance:2\r\nmouseSensitivity:0.19\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n'));
+  assert.ok(result.startsWith('renderDistance:2\r\nmouseSensitivity:0.68\r\nlang:en_US\r\nparticles:2\r\nmaxFps:40\r\n'));
   assert.match(result,/enableVsyncEag:true/);
   assert.equal(store.get('other'),'keep');
   store.set(key,old);

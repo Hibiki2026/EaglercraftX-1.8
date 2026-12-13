@@ -1,0 +1,138 @@
+// Touch overlay for the published u53 client. No polling or frame loop.
+(() => {
+  function directions(x,y,radius){
+    const distance=Math.hypot(x,y);
+    if(distance<radius*.19) return [];
+    return [['D'],['D','S'],['S'],['S','A'],['A'],['A','W'],['W'],['W','D']]
+      [(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8];
+  }
+  if(typeof window==='undefined'){globalThis.stickDirections=directions;return;}
+  const override=new URLSearchParams(location.search).get('controls');
+  if(override==='off'||(override!=='on' && !navigator.maxTouchPoints)) return;
+
+  function mount(){
+    const canvas=document.querySelector('#game_frame canvas');
+    if(!canvas || document.getElementById('lb-pad')) return;
+    const pad=document.createElement('div');
+    pad.id='lb-pad';
+    pad.lang='ja';
+    pad.innerHTML=`<style>
+    #lb-pad{--left:max(8px,env(safe-area-inset-left));--bottom:max(10px,env(safe-area-inset-bottom));position:fixed;inset:0;z-index:2147482997;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;color:white;font:600 13px/1.4 system-ui,sans-serif}
+    #lb-pad [hidden]{display:none!important}
+    #lb-pad button{color:inherit;font:inherit;background:#10243bee;border:1px solid #527a98;border-radius:13px;min-height:44px;padding:6px 12px;touch-action:manipulation;pointer-events:auto}
+    #lb-pad button[aria-pressed=true],#lb-pad button:active{background:#86d6ff;color:#06243e}
+    #lb-tools{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:5px;flex-wrap:wrap;max-width:96%}
+    #lb-stick{position:absolute;left:max(var(--left),3vw);bottom:max(calc(var(--bottom) + 54px),11vh);width:clamp(110px,21vmin,172px);aspect-ratio:1;background:#071b3280;border:2px solid #bfeaff88;border-radius:50%;display:grid;place-items:center;pointer-events:auto;touch-action:none}
+    #lb-stick:before,#lb-stick:after{content:'';position:absolute;width:78%;height:1px;background:#ffffff45}
+    #lb-stick:after{transform:rotate(90deg)}
+    #lb-knob{position:relative;width:42%;aspect-ratio:1;border-radius:50%;background:#81d3ffe6;border:2px solid #e3f6ff;z-index:1;pointer-events:none}
+    #lb-slots{position:absolute;inset:0;touch-action:none;pointer-events:auto}
+    #lb-actions{position:absolute;display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:wrap;bottom:var(--bottom);left:50%;transform:translateX(-50%);width:max-content;max-width:98%}
+    #lb-actions small{font-size:12px;padding:5px 9px;background:#091932db;border-radius:8px}
+    #lb-hit{position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:30px;height:30px;border:2px solid #75caff;border-radius:7px;box-shadow:0 0 0 1px #05142a}
+    @media(max-height:490px),(max-width:700px){#lb-actions small{display:none}#lb-pad button{padding:5px 8px;font-size:12px}#lb-tools{flex-direction:column}#lb-stick{bottom:calc(var(--bottom) + 151px)}}
+    @media(max-height:430px){#lb-tools{flex-direction:row}#lb-stick{bottom:calc(var(--bottom) + 52px);width:96px}}
+    </style>
+    <div id="lb-stick" hidden aria-label="移動スティック"><div id="lb-knob"></div></div>
+    <div id="lb-tools"><button id="lb-move" aria-pressed="false">移動</button><button id="lb-bag" hidden>持ち物</button><button id="lb-craft">配置</button></div>
+    <div id="lb-slots" hidden><div id="lb-hit" hidden></div></div>
+    <div id="lb-actions" hidden><small>元のマス → 置くマス</small><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">操作に戻る</button></div>`;
+    const el=id=>pad.querySelector('#lb-'+id);
+    const stick=el('stick'),knob=el('knob'),slots=el('slots'),hit=el('hit');
+    const held=new Set();
+    let finger=null,rect,one=false,fromBag=false,tap=null,flash;
+    function key(letter,down){
+      const n=letter.charCodeAt(0);
+      const e=new KeyboardEvent(down?'keydown':'keyup',{code:'Key'+letter,key:letter.toLowerCase(),keyCode:n,which:n,bubbles:true,cancelable:true});
+      for(const k of ['keyCode','which']) if(e[k]!==n) Object.defineProperty(e,k,{value:n});
+      window.dispatchEvent(e);
+    }
+    function pressInventory(){key('E',true);key('E',false);}
+    function setKeys(next){
+      for(const k of held) if(!next.includes(k)){held.delete(k);key(k,false);}
+      for(const k of next) if(!held.has(k)){held.add(k);key(k,true);}
+    }
+    function release(){
+      finger=null;tap=null;
+      setKeys([]);
+      knob.style.transform='';
+    }
+    function steer(e){
+      if(e.pointerId!==finger) return;
+      const x=e.clientX-rect.left-rect.width/2,y=e.clientY-rect.top-rect.height/2;
+      const r=rect.width*.32,scale=Math.min(1,r/(Math.hypot(x,y)||1));
+      knob.style.transform='translate('+x*scale+'px,'+y*scale+'px)';
+      setKeys(directions(x,y,r));
+    }
+    stick.onpointerdown=e=>{
+      if(finger!==null)return;
+      e.preventDefault();
+      rect=stick.getBoundingClientRect();
+      stick.setPointerCapture(e.pointerId);
+      finger=e.pointerId;steer(e);
+    };
+    stick.onpointermove=steer;
+    stick.onpointerup=stick.onpointercancel=stick.onlostpointercapture=e=>{
+      if(e.pointerId===finger)release();
+    };
+    for(const type of ['blur','pagehide','resize']) window.addEventListener(type,release);
+    document.addEventListener('visibilitychange',release);
+    el('move').onclick=()=>{
+      release();
+      const enabled=stick.hidden;
+      stick.hidden=el('bag').hidden=!enabled;
+      el('move').setAttribute('aria-pressed',String(enabled));
+    };
+    function single(v){
+      one=v;
+      el('all').setAttribute('aria-pressed',String(!v));
+      el('one').setAttribute('aria-pressed',String(v));
+    }
+    function items(active,bag=false){
+      release();
+      single(false);
+      fromBag=bag;
+      hit.hidden=true;
+      slots.hidden=el('actions').hidden=!active;
+      el('tools').hidden=active;
+      stick.hidden=active||el('bag').hidden;
+      el('return').textContent=bag?'閉じる':'操作に戻る';
+    }
+    el('bag').onclick=()=>{items(true,true);pressInventory();};
+    el('craft').onclick=()=>items(true);
+    el('return').onclick=()=>{if(fromBag)pressInventory();items(false);};
+    el('all').onclick=()=>single(false);
+    el('one').onclick=()=>single(true);
+    window.addEventListener('keydown',e=>{
+      if(e.isTrusted && !slots.hidden && (e.code==='Escape'||e.code==='KeyE'))items(false);
+    },true);
+    // A tap maps to the game's normal slot action. No slot indexing or
+    // optimistic inventory state: recipes and stacks stay authoritative.
+    slots.onpointerdown=e=>{
+      if(tap)return;
+      e.preventDefault();
+      slots.setPointerCapture(e.pointerId);
+      tap={id:e.pointerId,x:e.clientX,y:e.clientY};
+    };
+    slots.onpointercancel=slots.onlostpointercapture=e=>{if(tap?.id===e.pointerId)tap=null;};
+    slots.onpointerup=e=>{
+      if(tap?.id!==e.pointerId)return;
+      const {x,y}=tap;tap=null;
+      if(Math.hypot(e.clientX-x,e.clientY-y)>13)return;
+      const box=canvas.getBoundingClientRect();
+      if(x<box.left||y<box.top||x>=box.right||y>=box.bottom)return;
+      const button=one?2:0;
+      for(const type of ['mousemove','mousedown','mouseup']){
+        canvas.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:y,button:type==='mousemove'?0:button,
+          buttons:type==='mousedown'?(one?2:1):0,bubbles:true,cancelable:true,view:window}));
+      }
+      hit.style.left=x+'px';hit.style.top=y+'px';hit.hidden=false;
+      clearTimeout(flash);flash=setTimeout(()=>hit.hidden=true,320);
+    };
+    for(const type of ['mousedown','mouseup','touchstart','touchmove','touchend','click','contextmenu']){
+      pad.addEventListener(type,e=>{e.stopPropagation();if(type==='contextmenu')e.preventDefault();});
+    }
+    document.body.appendChild(pad);
+  }
+  window.addEventListener('lb-menu-ready',mount,{once:true});
+})();
