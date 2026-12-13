@@ -48,3 +48,33 @@ test('only the game WebGL context switches to synchronized presentation',()=>{
   assert.equal(opts.finishOnSwap,false);
   assert.equal(Canvas.prototype.getContext,original);
 });
+
+test('slow walking reduces resolution only after sustained delay, menus restore it',()=>{
+  let now=100;
+  const events={};
+  class Canvas {getContext(){return {blitFramebuffer(){}}}}
+  const window={HTMLCanvasElement:Canvas,devicePixelRatio:2,eaglercraftXOptsHints:{},
+    addEventListener:(type,fn)=>events[type]=fn};
+  runInNewContext(read('relay/config.js'),{window,document:{hidden:false},performance:{now:()=>now},
+    innerWidth:1024,innerHeight:768,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search:''}});
+  const gl=new Canvas().getContext('webgl2',{powerPreference:'high-performance',desynchronized:true});
+  function frames(n,ms,mask=16384){
+    while(n--){now+=ms;gl.blitFramebuffer(0,0,800,600,0,0,800,600,mask,9728);}
+  }
+  frames(40,60);
+  events.keydown({code:'KeyW'});
+  frames(30,60,256);
+  frames(5,60);
+  assert.equal(window.devicePixelRatio,1);
+  frames(10,60);
+  assert.equal(window.devicePixelRatio,0.8);
+  frames(55,60);
+  assert.equal(window.devicePixelRatio,0.625);
+  events.keyup({code:'KeyW'});
+  frames(800,17);
+  assert.equal(window.devicePixelRatio,0.8);
+  events.keydown({code:'KeyE'});
+  assert.equal(window.devicePixelRatio,1);
+  frames(90,60);
+  assert.equal(window.devicePixelRatio,1);
+});
