@@ -10,7 +10,7 @@
   #lb-sun[aria-pressed=true]{background:#85d5ff;color:#06233a;border-color:#d1f1ff}
   #lb-sun:focus-visible{outline:2px solid white}
   #lb-sun span{position:absolute;left:48px;white-space:nowrap;color:#fff;background:#0a1a30ed;border-radius:8px;padding:7px 11px;font:13px system-ui;pointer-events:none}
-  #game_frame.lb-lit canvas{filter:url("#lb-shadows")}
+  #game_frame.lb-lit canvas:not(.lb-crafting){filter:url("#lb-shadows")}
   `;
   document.head.append(style);
   function setup(){

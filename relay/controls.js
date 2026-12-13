@@ -8,7 +8,7 @@
   }
   if(typeof window==='undefined'){globalThis.stickDirections=directions;return;}
   const override=new URLSearchParams(location.search).get('controls');
-  if(override==='off'||(override!=='on' && !navigator.maxTouchPoints)) return;
+  if(override==='off'||(override!=='on' && !navigator.maxTouchPoints && !window.matchMedia?.("(any-pointer: coarse)").matches)) return;
 
   function mount(){
     const canvas=document.querySelector('#game_frame canvas');
@@ -22,19 +22,22 @@
     #lb-pad button{color:inherit;font:inherit;background:#10243bee;border:1px solid #527a98;border-radius:13px;min-height:44px;padding:6px 12px;touch-action:manipulation;pointer-events:auto}
     #lb-pad button[aria-pressed=true],#lb-pad button:active{background:#86d6ff;color:#06243e}
     #lb-tools{position:absolute;left:var(--left);bottom:var(--bottom);display:flex;gap:5px;flex-wrap:wrap;max-width:96%}
-    #lb-stick{position:absolute;left:max(var(--left),3vw);bottom:max(calc(var(--bottom) + 54px),11vh);width:clamp(110px,21vmin,172px);aspect-ratio:1;background:#071b3280;border:2px solid #bfeaff88;border-radius:50%;display:grid;place-items:center;pointer-events:auto;touch-action:none}
-    #lb-stick:before,#lb-stick:after{content:'';position:absolute;width:78%;height:1px;background:#ffffff45}
-    #lb-stick:after{transform:rotate(90deg)}
+    #lb-stick{position:absolute;left:max(var(--left),3vw);bottom:max(calc(var(--bottom) + 54px),11vh);width:clamp(110px,21vmin,172px);aspect-ratio:1;display:grid;place-items:center;pointer-events:auto;touch-action:none}
+    #lb-extra{position:absolute;right:max(10px,env(safe-area-inset-right));bottom:calc(var(--bottom) + 58px);display:grid;gap:8px}
+    #lb-extra button{touch-action:none}
+    #lb-stick:before{content:"";position:absolute;width:100%;height:100%;background:#071b3280;border:2px solid #bfeaff88;border-radius:50%}
+    #lb-stick:after{content:"";position:absolute;inset:-12% -12% -12% -18%}
     #lb-knob{position:relative;width:42%;aspect-ratio:1;border-radius:50%;background:#81d3ffe6;border:2px solid #e3f6ff;z-index:1;pointer-events:none}
     #lb-slots{position:absolute;inset:0;touch-action:none;pointer-events:auto}
     #lb-actions{position:absolute;display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:wrap;bottom:var(--bottom);left:50%;transform:translateX(-50%);width:max-content;max-width:98%}
     #lb-actions small{font-size:12px;padding:5px 9px;background:#091932db;border-radius:8px}
-    #lb-hit{position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:30px;height:30px;border:2px solid #75caff;border-radius:7px;box-shadow:0 0 0 1px #05142a}
+    #lb-hit{position:absolute;top:0;left:0;pointer-events:none;transform:translate(-50%,-50%);width:30px;height:30px;border:2px solid #75caff;border-radius:7px;box-shadow:0 0 0 1px #05142a}
     @media(max-height:490px),(max-width:700px){#lb-actions small{display:none}#lb-pad button{padding:5px 8px;font-size:12px}#lb-tools{flex-direction:column}#lb-stick{bottom:calc(var(--bottom) + 151px)}}
     @media(max-height:430px){#lb-tools{flex-direction:row}#lb-stick{bottom:calc(var(--bottom) + 52px);width:96px}}
     </style>
-    <div id="lb-stick" hidden aria-label="移動スティック"><div id="lb-knob"></div></div>
-    <div id="lb-tools"><button id="lb-move" aria-pressed="false">移動</button><button id="lb-bag" hidden>持ち物</button><button id="lb-craft">配置</button></div>
+    <div id="lb-stick" aria-label="移動スティック"><div id="lb-knob"></div></div>
+    <div id="lb-extra"><button id="lb-jump">ジャンプ</button><button id="lb-sneak">しゃがむ</button></div>
+    <div id="lb-tools"><button id="lb-move" aria-pressed="true">スティック</button><button id="lb-bag">持ち物</button><button id="lb-craft">配置</button></div>
     <div id="lb-slots" hidden><div id="lb-hit" hidden></div></div>
     <div id="lb-actions" hidden><small>元のマス → 置くマス</small><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">操作に戻る</button></div>`;
     const el=id=>pad.querySelector('#lb-'+id);
@@ -42,8 +45,9 @@
     const held=new Set();
     let finger=null,rect,one=false,fromBag=false,tap=null,flash;
     function key(letter,down){
-      const n=letter.charCodeAt(0);
-      const e=new KeyboardEvent(down?'keydown':'keyup',{code:'Key'+letter,key:letter.toLowerCase(),keyCode:n,which:n,bubbles:true,cancelable:true});
+      const n=letter==='Space'?32:letter==='ShiftLeft'?16:letter.charCodeAt(0);
+      const code=n===16||n===32?letter:'Key'+letter;
+      const e=new KeyboardEvent(down?'keydown':'keyup',{code,key:n===16?'Shift':n===32?' ':letter.toLowerCase(),location:n===16?1:0,keyCode:n,which:n,bubbles:true,cancelable:true});
       for(const k of ['keyCode','which']) if(e[k]!==n) Object.defineProperty(e,k,{value:n});
       window.dispatchEvent(e);
     }
@@ -52,7 +56,25 @@
       for(const k of held) if(!next.includes(k)){held.delete(k);key(k,false);}
       for(const k of next) if(!held.has(k)){held.add(k);key(k,true);}
     }
+    const buttons=new Map();
+    for(const [id,code] of [['jump','Space'],['sneak','ShiftLeft']]){
+      const button=el(id);
+      button.onpointerdown=e=>{
+        e.preventDefault();
+        if(buttons.has(code))return;
+        button.setPointerCapture(e.pointerId);
+        buttons.set(code,e.pointerId);key(code,true);
+      };
+      button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>{
+        if(buttons.get(code)===e.pointerId){buttons.delete(code);key(code,false);}
+      };
+    }
     function release(){
+      for(const code of buttons.keys())key(code,false);
+      buttons.clear();
+      stopStick();
+    }
+    function stopStick(){
       finger=null;tap=null;
       setKeys([]);
       knob.style.transform='';
@@ -73,14 +95,14 @@
     };
     stick.onpointermove=steer;
     stick.onpointerup=stick.onpointercancel=stick.onlostpointercapture=e=>{
-      if(e.pointerId===finger)release();
+      if(e.pointerId===finger)stopStick();
     };
     for(const type of ['blur','pagehide','resize']) window.addEventListener(type,release);
     document.addEventListener('visibilitychange',release);
     el('move').onclick=()=>{
       release();
       const enabled=stick.hidden;
-      stick.hidden=el('bag').hidden=!enabled;
+      stick.hidden=el('extra').hidden=el('bag').hidden=!enabled;
       el('move').setAttribute('aria-pressed',String(enabled));
     };
     function single(v){
@@ -92,10 +114,12 @@
       release();
       single(false);
       fromBag=bag;
+      canvas.classList.toggle('lb-crafting',active);
+      clearTimeout(flash);
       hit.hidden=true;
       slots.hidden=el('actions').hidden=!active;
       el('tools').hidden=active;
-      stick.hidden=active||el('bag').hidden;
+      stick.hidden=el("extra").hidden=active||el('bag').hidden;
       el('return').textContent=bag?'閉じる':'操作に戻る';
     }
     el('bag').onclick=()=>{items(true,true);pressInventory();};
@@ -113,11 +137,14 @@
       e.preventDefault();
       slots.setPointerCapture(e.pointerId);
       tap={id:e.pointerId,x:e.clientX,y:e.clientY};
+      clearTimeout(flash);
+      hit.style.transform='translate('+tap.x+'px,'+tap.y+'px) translate(-50%,-50%)';
+      hit.hidden=false;
     };
-    slots.onpointercancel=slots.onlostpointercapture=e=>{if(tap?.id===e.pointerId)tap=null;};
+    slots.onpointercancel=slots.onlostpointercapture=e=>{if(tap?.id===e.pointerId){tap=null;hit.hidden=true;}};
     slots.onpointerup=e=>{
       if(tap?.id!==e.pointerId)return;
-      const {x,y}=tap;tap=null;
+      const {x,y}=tap;tap=null;hit.hidden=true;
       if(Math.hypot(e.clientX-x,e.clientY-y)>13)return;
       const box=canvas.getBoundingClientRect();
       if(x<box.left||y<box.top||x>=box.right||y>=box.bottom)return;
@@ -126,13 +153,17 @@
         canvas.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:y,button:type==='mousemove'?0:button,
           buttons:type==='mousedown'?(one?2:1):0,bubbles:true,cancelable:true,view:window}));
       }
-      hit.style.left=x+'px';hit.style.top=y+'px';hit.hidden=false;
-      clearTimeout(flash);flash=setTimeout(()=>hit.hidden=true,320);
+      hit.hidden=false;
+      flash=setTimeout(()=>hit.hidden=true,140);
     };
     for(const type of ['mousedown','mouseup','touchstart','touchmove','touchend','click','contextmenu']){
       pad.addEventListener(type,e=>{e.stopPropagation();if(type==='contextmenu')e.preventDefault();});
     }
     document.body.appendChild(pad);
+    window.removeEventListener('pointerdown',onCanvas,true);
+    window.removeEventListener('touchstart',onCanvas,true);
   }
+  function onCanvas(e){if(e.target.matches?.('#game_frame canvas'))mount();}
+  for(const type of ['pointerdown','touchstart'])window.addEventListener(type,onCanvas,{capture:true,passive:true});
   window.addEventListener('lb-menu-ready',mount,{once:true});
 })();
