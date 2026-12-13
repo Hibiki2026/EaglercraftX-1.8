@@ -1,3 +1,4 @@
+import {inputScript} from '../relay/game-input.mjs';
 // Pure HTML assembly; the signed game payload is never modified.
 export function assemble(read) {
   function replaceOnce(text, anchor, replacement) {
@@ -32,7 +33,9 @@ export function assemble(read) {
     ['    // @error-events\n', 'client/launcher/error-events.js'],
   ]) startup = replaceOnce(startup, anchor, read(file));
 
+  startup = replaceOnce(startup, 'URL.createObjectURL(scriptBlob)', 'URL.createObjectURL(' + inputScript(play) + ')');
   play = replaceOnce(play, launcher[0], launcherTag(startup));
+  play = replaceOnce(play, '</head>', scriptTag(read('relay/chat-input.js')) + '\n</head>');
   play = replaceOnce(play, '</head>', '<script>\n' + read('client/network/transport.js') + '\n</script>\n</head>');
   play = replaceOnce(play, '</head>', scriptTag(read('client/ui/game-theme.js')) + '\n</head>');
   play = replaceOnce(play, '</head>', scriptTag(read('relay/chappy.js')) + '\n</head>');
