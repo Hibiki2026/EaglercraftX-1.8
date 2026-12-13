@@ -1,3 +1,4 @@
+import {terrainLoader} from './terrain.mjs';
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {createHash, randomBytes} from 'node:crypto';
@@ -315,6 +316,9 @@ function splitClient(html){
   const url='/play/client-'+hash.toString('hex')+'.bin';
   client={url,raw,etag:'"'+hash.toString('hex')+'"'};
   html=html.replace(tag,'');
+  const loader=terrainLoader(hash.toString('hex'));
+  if(loader)html=html.replace('gameScriptURL = URL.createObjectURL(scriptBlob);',
+    original=>loader+'\n      '+original).replace('LINK BASE <b>GAMES</b>','LINK BASE <b>GAMES</b> · 地形軽量版');
   const start=html.indexOf('    window.eaglercraftXClientBundle = readPayload(');
   const end=html.indexOf('    if (bytes.length < 2',start);
   if(start<0||end<0)throw Error('Unexpected client loader');

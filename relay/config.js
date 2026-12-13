@@ -28,68 +28,8 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   }
 })();
 
-// Sample completed game frames, not browser refreshes. The client reads DPR
-// again before sizing its framebuffer and mapping input each frame.
 function trackWorldFrames(gl){
   if(!gl?.blitFramebuffer)return;
-  const quality=new URLSearchParams(location.search).get('quality');
-  const adaptive=quality!=='native' && quality!=='low';
-  const base=window.devicePixelRatio;
-  const held=new Set();
-  let last=0,elapsed=0,count=0,slow=0,stable=0,active=false,until=0;
-  function reset(){
-    last=elapsed=count=slow=stable=0;
-  }
-  function scale(value){
-    if(window.devicePixelRatio===value)return;
-    try{Object.defineProperty(window,'devicePixelRatio',{configurable:true,value});}
-    catch{return;}
-    reset();
-    until=performance.now()+2000;
-  }
-  function menu(){
-    held.clear();
-    active=false;
-    reset();
-    scale(base);
-  }
-  window.addEventListener('keydown',e=>{
-    if(e.code==='Escape'||e.code==='KeyE'){menu();return;}
-    if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){
-      held.add(e.code);
-      active=true;
-    }
-  },true);
-  window.addEventListener('keyup',e=>held.delete(e.code),true);
-  window.addEventListener('blur',menu);
-  window.addEventListener('resize',menu);
-  window.addEventListener('click',e=>{
-    if(e.target.id==='lb-craft'||e.target.id==='lb-bag')menu();
-  },true);
-  function sample(){
-    if(!active || document.hidden)return;
-    const now=performance.now();
-    if(now<until)return;
-    const dt=now-last;
-    if(!last || dt>1000){reset();last=now;return;}
-    last=now;
-    elapsed+=dt;
-    count++;
-    if(dt>40)slow++;
-    if(elapsed<750)return;
-    const average=elapsed/count;
-    const current=window.devicePixelRatio;
-    const short=Math.max(1,Math.min(innerWidth,innerHeight));
-    const floor=Math.min(base,Math.max(0.625,(short<600?360:480)/short));
-    if(average>36 || slow>=count/3){
-      stable=0;
-      if(held.size && current>floor)scale(Math.max(floor,current>1?1:current>0.8?0.8:floor));
-    }else if(average<22 && slow<=1){
-      stable+=elapsed;
-      if(stable>=10000 && current<base)scale(Math.min(base,current<0.8?0.8:base));
-    }else stable=0;
-    elapsed=count=slow=0;
-  }
   // u53 presents its RGBA8 + DEPTH_COMPONENT32F buffer with a full
   // color-only blit. Let tile GPUs skip storing the expired depth plane.
   // Other passes (including shader depth copies) still need their depth.
@@ -104,9 +44,7 @@ function trackWorldFrames(gl){
        arguments[2]===arguments[6] && arguments[3]===arguments[7]){
       gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,depth);
     }
-    const result=blit.apply(this,arguments);
-    if(present && adaptive)sample();
-    return result;
+    return blit.apply(this,arguments);
   };
 }
 

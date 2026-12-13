@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
+import {Script,runInNewContext} from 'node:vm';
+import {terrainLoader,terrainEdits,lbSection,lbAdvance} from '../relay/terrain.mjs';
+
+test('u53 edits match exact decoded bytes and produce valid JavaScript',async()=>{
+  const data=readFileSync('index.html','utf8').match(/id="eaglercraftXClientBundle">[^,]+,([^<]+)/);
+  const zip=Buffer.from(data[1],'base64'),bytes=gunzipSync(zip);
+  const hash=createHash('sha256').update(zip).digest('hex');
+  assert.equal(terrainLoader('unknown'),'');
+  assert.ok(terrainEdits(hash).length);
+  for(const [offset,old] of terrainEdits(hash)){
+    assert.equal(bytes.toString('utf8',offset,offset+old.length),old);
+  }
+  const ctx={Blob,scriptBlob:new Blob([bytes])};
+  runInNewContext(terrainLoader(hash),ctx);
+  const source=await ctx.scriptBlob.text();
+  assert.match(source,/function lbSection/);
+  new Script(source);
+  // Exercise the real task loop with a deterministic clock and FIFO.
+  const begin=source.indexOf('function Do5(');
+  const loop=source.slice(begin,source.indexOf('\nfunction ',begin));
+  let now=0;
+  const queue=[1,2,3,4],done=[];
+  const ctxLoop={
+    FQ:()=>false,B:()=>false,De(){},HKS:{tm:{}},Bw(){},B$(){},HHE:()=>now,
+    HE7:x=>x,H9:function(){this.fn=null;},HM:function(){},
+    GR:x=>x,JW:()=>queue.shift(),P7(){},E7G:()=>true,
+    EAX:(_,job)=>{done.push(job);now+=3;},Dc:(a,b)=>a>b,
+    state:{Kt:{get el(){return queue.length;}},Xz:0}
+  };
+  runInNewContext(loop+';Do5(state,100000000)',ctxLoop);
+  assert.deepEqual(done,[1,2]);
+  assert.deepEqual(queue,[3,4]);
+  runInNewContext('Do5(state,100000000)',ctxLoop);
+  assert.deepEqual(done,[1,2,3,4]);
+});
+test('air skip preserves all occupied positions and ordering including negative coordinates',()=>{
+  const air={},registry={jO:{f:{data:[air]}}},origin={k:-32,u:48,m:-16};
+  const ids=new Uint16Array(4096);
+  const chunk={xT:{data:{3:{R8:{data:ids}}}}};
+  const cache={bez:-3,a63:-2,bjr:{data:[null,{data:[null,chunk]}]}};
+  assert.equal(lbSection(cache,origin,registry,air),ids);
+  assert.equal(lbSection(cache,origin,registry,{}),null);
+  assert.equal(lbSection(cache,{...origin,u:49},registry,air),null);
+  for(const stride of [0,1,3,17,4095]){
+    const expected=[],seen=[];
+    for(let z=0;z<16;z++)for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+      const i=y*256+z*16+x;
+      ids[i]=stride && i%stride===0?65535:0;
+      if(ids[i])expected.push([x-32,y+48,z-16]);
+    }
+    const it={lbIds:ids,lbIndex:0,a5u:{},a4F:{cXj:origin}};
+    while(lbAdvance(it))seen.push([it.a5u.k,it.a5u.u,it.a5u.m]);
+    assert.deepEqual(seen,expected);
+  }
+});
