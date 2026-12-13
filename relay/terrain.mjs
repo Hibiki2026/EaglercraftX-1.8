@@ -1,3 +1,4 @@
+import {playEdits} from './play-edits.mjs';
 // Runtime adaptation for the exact u53 JS build. Locations are UTF-8 byte
 // offsets in the inflated Blob, not character indexes. No second JS decode.
 const u53='722aece1a27cddc5a4c04f71a81f3d4a915f41a31c8a1608992517061d6ac5e1';
@@ -24,7 +25,7 @@ export function lbAdvance(it){
 }
 export function terrainEdits(hash){
   if(hash!==u53)return [];
-  return [
+  return [...playEdits,
     [9774548,'',lbSection.toString()+'\n'+lbAdvance.toString()+'\n'],
     [9776133,'u=$z;', 'u=$z;u.lbIds=lbSection(m,h,HXz,HLp.r);if(u.lbIds){u.lbIndex=0;u.a5u=new BJ;}'],
     [9776371,'case 13:$z=D3P(u);','case 13:$z=u.lbIds?lbAdvance(u):D3P(u);'],
@@ -34,7 +35,7 @@ export function terrainEdits(hash){
     // never yield with shared block/light caches partially populated.
     [11548134,'f=HE7(d);','f=HE7(d);a.lbStart=d;'],
     [11548851,'if(Dc(b,HE7(g*1000000.0)))','if(g-a.lbStart<5 && Dc(b,HE7(g*1000000.0)))']
-  ];
+  ].sort((a,b)=>a[0]-b[0]);
 }
 export function terrainLoader(hash){
   const edits=terrainEdits(hash);
