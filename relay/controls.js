@@ -6,7 +6,25 @@
     return [['D'],['D','S'],['S'],['S','A'],['A'],['A','W'],['W'],['W','D']]
       [(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8];
   }
-  if(typeof window==='undefined'){globalThis.stickDirections=directions;return;}
+  // Online nearest-neighbor prediction for repeated slot sequences.
+  function slotModel(){
+    const samples=[];
+    let last=null;
+    return (point,radius)=>{
+      if(!point){last=null;return;}
+      const near=(a,b)=>a.mode===b.mode && Math.hypot(a.x-b.x,a.y-b.y)<radius;
+      if(last && !near(last,point)){
+        samples.unshift([last,point]);
+        if(samples.length>64)samples.pop();
+      }
+      last=point;
+      const matches=samples.filter(([a])=>near(a,point)).slice(0,3);
+      if(matches.length<2)return;
+      const dest=matches[0][1];
+      if(matches.slice(1).some(([,b])=>near(b,dest)))return dest;
+    };
+  }
+  if(typeof window==='undefined'){globalThis.stickDirections=directions;globalThis.slotModel=slotModel;return;}
   const override=new URLSearchParams(location.search).get('controls');
   if(override==='off'||(override!=='on' && !navigator.maxTouchPoints && !window.matchMedia?.("(any-pointer: coarse)").matches)) return;
 
@@ -31,6 +49,7 @@
     #lb-slots{position:absolute;inset:0;touch-action:none;pointer-events:auto}
     #lb-actions{position:absolute;display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:wrap;bottom:var(--bottom);left:50%;transform:translateX(-50%);width:max-content;max-width:98%}
     #lb-actions small{font-size:12px;padding:5px 9px;background:#091932db;border-radius:8px}
+    #lb-predict{position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:28px;height:28px;border:2px dashed #6dffbe;border-radius:6px;box-shadow:0 0 0 1px #123}
     #lb-hit{position:absolute;top:0;left:0;pointer-events:none;transform:translate(-50%,-50%);width:30px;height:30px;border:2px solid #75caff;border-radius:7px;box-shadow:0 0 0 1px #05142a}
     @media(max-height:490px),(max-width:700px){#lb-actions small{display:none}#lb-pad button{padding:5px 8px;font-size:12px}#lb-tools{flex-direction:column}#lb-stick{bottom:calc(var(--bottom) + 151px)}}
     @media(max-height:430px){#lb-tools{flex-direction:row}#lb-stick{bottom:calc(var(--bottom) + 52px);width:96px}}
@@ -38,10 +57,19 @@
     <div id="lb-stick" aria-label="移動スティック"><div id="lb-knob"></div></div>
     <div id="lb-extra"><button id="lb-jump">ジャンプ</button><button id="lb-sneak">しゃがむ</button></div>
     <div id="lb-tools"><button id="lb-move" aria-pressed="true">スティック</button><button id="lb-bag">持ち物</button><button id="lb-craft">配置</button></div>
-    <div id="lb-slots" hidden><div id="lb-hit" hidden></div></div>
-    <div id="lb-actions" hidden><small>元のマス → 置くマス</small><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">操作に戻る</button></div>`;
+    <div id="lb-slots" hidden><div id="lb-predict" hidden></div><div id="lb-hit" hidden></div></div>
+    <div id="lb-actions" hidden><small>緑枠は移動先の予測</small><button id="lb-ai" aria-pressed="true">AI</button><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">操作に戻る</button></div>`;
     const el=id=>pad.querySelector('#lb-'+id);
     const stick=el('stick'),knob=el('knob'),slots=el('slots'),hit=el('hit');
+    let model=slotModel(),assist=true;
+    const hint=el('predict');
+    function resetHint(){model(null);hint.hidden=true;}
+    el('ai').onclick=()=>{
+      assist=!assist;
+      el('ai').setAttribute('aria-pressed',String(assist));
+      model=slotModel();resetHint();
+    };
+    window.addEventListener('resize',()=>{model=slotModel();resetHint();});
     const held=new Set();
     let finger=null,rect,one=false,fromBag=false,tap=null,flash;
     function key(letter,down){
@@ -106,7 +134,7 @@
       el('move').setAttribute('aria-pressed',String(enabled));
     };
     function single(v){
-      one=v;
+      resetHint();one=v;
       el('all').setAttribute('aria-pressed',String(!v));
       el('one').setAttribute('aria-pressed',String(v));
     }
@@ -148,6 +176,14 @@
       if(Math.hypot(e.clientX-x,e.clientY-y)>13)return;
       const box=canvas.getBoundingClientRect();
       if(x<box.left||y<box.top||x>=box.right||y>=box.bottom)return;
+      hint.hidden=true;
+      if(assist){
+        const radius=Math.min(14,7/(window.devicePixelRatio||1));
+        const next=model({x,y,mode:Number(fromBag)*2+Number(one)},radius);
+        if(next){
+          hint.style.left=next.x+'px';hint.style.top=next.y+'px';hint.hidden=false;
+        }
+      }
       const button=one?2:0;
       for(const type of ['mousemove','mousedown','mouseup']){
         canvas.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:y,button:type==='mousemove'?0:button,

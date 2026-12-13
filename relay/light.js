@@ -1,39 +1,67 @@
-// A display-only curve: preserve black and white, lift shadow detail.
+// Lift world lighting before shading. CSS is a fallback for other renderers.
 (() => {
   if (!/^\/play\/(?:index\.html)?$/.test(location.pathname)) return;
   const key='hibiki.fullLight';
   let enabled=false;
   try { enabled=localStorage.getItem(key)==='1'; } catch {}
+  // u53 uploads the 16 torch levels x 16 sky levels as opaque RGBA.
+  // Check the gradient too: animated tiles can have the same dimensions.
+  function lightGrid(data){
+    if(!(data instanceof Uint8Array) || data.length!==1024 || data[0]>150 ||
+       data[60]<200 || data[1020]<210 || data[962]<=data[2])return false;
+    for(let row=0;row<1024;row+=64){
+      for(let i=row;i<row+64;i+=4){
+        if(data[i+3]!==255 || (i>row && data[i]<data[i-4]))return false;
+      }
+    }
+    return true;
+  }
+  const bright=new Uint8Array(1024).fill(255);
+  let mapped=false;
+  function intercept(proto){
+    if(!proto?.texSubImage2D)return;
+    const upload=proto.texSubImage2D;
+    proto.texSubImage2D=function(target,level,x,y,w,h,format,type,data){
+      if(enabled && w===16 && h===16 && level===0 && x===0 && y===0 &&
+         target===3553 && format===6408 && type===5121 && arguments.length===9 &&
+         this.canvas.closest?.('#game_frame') && lightGrid(data)){
+        if(!mapped){
+          mapped=true;
+          document.body.classList.remove('lb-lit');
+        }
+        return upload.call(this,target,level,x,y,w,h,format,type,bright);
+      }
+      return upload.apply(this,arguments);
+    };
+  }
+  intercept(window.WebGL2RenderingContext?.prototype);
+  intercept(window.WebGLRenderingContext?.prototype);
   const style=document.createElement('style');
   style.textContent=`
   #lb-sun{position:fixed;z-index:2147482998;left:max(7px,env(safe-area-inset-left));top:calc(env(safe-area-inset-top,0px) + clamp(56px,15vh,112px));border:1px solid #557899;background:#10243bea;color:#bce5ff;width:42px;height:42px;border-radius:14px;display:grid;place-items:center;touch-action:manipulation;padding:0}
   #lb-sun[aria-pressed=true]{background:#85d5ff;color:#06233a;border-color:#d1f1ff}
   #lb-sun:focus-visible{outline:2px solid white}
   #lb-sun span{position:absolute;left:48px;white-space:nowrap;color:#fff;background:#0a1a30ed;border-radius:8px;padding:7px 11px;font:13px system-ui;pointer-events:none}
-  #game_frame.lb-lit canvas:not(.lb-crafting){filter:url("#lb-shadows")}
+  #game_frame.lb-lit canvas:not(.lb-crafting){filter:brightness(2.8) contrast(.87) !important}
   `;
   document.head.append(style);
   function setup(){
+    if(document.getElementById('lb-sun'))return;
     const button=document.createElement('button');
     button.id='lb-sun';
     button.type='button';
     button.title='フルライト (Alt + L)';
     button.setAttribute('aria-label','フルライト');
     button.innerHTML=`<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-      <defs><filter id="lb-shadows" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feComponentTransfer>
-      <feFuncR type="gamma" amplitude="1" exponent=".40" offset="0"/>
-      <feFuncG type="gamma" amplitude="1" exponent=".40" offset="0"/>
-      <feFuncB type="gamma" amplitude="1" exponent=".40" offset="0"/>
-      </feComponentTransfer></filter></defs>
       <circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></svg><span hidden role="status"></span>`;
     const note=button.querySelector('span');
     let timer;
     function apply(){
-      document.body.classList.toggle('lb-lit',enabled);
+      document.body.classList.toggle('lb-lit',enabled && !mapped);
       button.setAttribute('aria-pressed',String(enabled));
     }
     function toggle(){
-      enabled=!enabled;
+      enabled=!enabled; mapped=false;
       apply();
       try {localStorage.setItem(key,enabled?'1':'0');} catch {}
       note.textContent='フルライト '+(enabled?'オン':'オフ');
@@ -53,5 +81,12 @@
     document.body.append(button);
     apply();
   }
+  function firstInput(e){
+    if(e.target.matches?.('#game_frame canvas')){
+      setup();
+      window.removeEventListener('pointerdown',firstInput,true);
+    }
+  }
+  window.addEventListener('pointerdown',firstInput,true);
   window.addEventListener('lb-menu-ready',setup,{once:true});
 })();
