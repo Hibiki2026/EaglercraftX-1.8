@@ -1,7 +1,7 @@
 /* Chappy companion - an opt-in, local, headless guest for Hibiki shared worlds.
  * No AI service, credentials, server process, chat upload, or admin commands.
- * This prototype speaks the 1.8 LAN packet format; do not enable on production
- * until a real host/guest session has been verified with the current client.
+ * Work is planned from 1.8 LAN state. Optional built-in language models
+ * may propose a site and shape, but never execute operations or commands.
  */
 (() => {
   'use strict';
@@ -23,6 +23,7 @@
     constructor(b){this.b=new Uint8Array(b);this.v=new DataView(this.b.buffer,this.b.byteOffset,this.b.byteLength);this.i=0;}
     take(n){if(!Number.isSafeInteger(n)||n<0||this.i+n>this.b.length)throw Error('truncated packet');const b=this.b.subarray(this.i,this.i+n);this.i+=n;return b;}
     u8(){return this.take(1)[0];}
+    angle(){return this.i8()*360/256;}
     i8(){const b=this.u8();return b>=128?b-256:b;}
     u16(){const p=this.i;this.take(2);return this.v.getUint16(p);}
     i32(){const p=this.i;this.take(4);return this.v.getInt32(p);}
@@ -230,11 +231,11 @@
       let allowed=kind==='wood'?logs:ores;
       const selected=Object.entries(oreNames).filter(([,name])=>message.includes(name)).map(([id])=>Number(id));
       if(kind==='mine'&&selected.length)allowed=new Set(selected);
-      else if(kind==='mine'&&/石を|丸石/.test(message))allowed=new Set([1,4]);
+      else if(kind==='mine'&&/石(?:を|の|が|だけ|集|掘)|丸石/.test(message))allowed=new Set([1]);
       for(let dz=-4;dz<=4;dz++)for(let dx=-4;dx<=4;dx++)for(let by=y-1;by<=y+3;by++){
         const bx=x+dx,bz=z+dz,id=world.block(bx,by,bz);
         // Never dig the walking level away. Mine only blocks at/above feet.
-        if(by<y||!allowed.has(id))continue;
+        if(by<y||!allowed.has(id)||kind==='wood'&&!naturalTree(world,{x:bx,y:by,z:bz}))continue;
         if(faces.some(d=>world.block(bx+d[0],by+d[1],bz+d[2])===0))add('dig',bx,by,bz,id);
       }
       tasks.sort((a,b)=>dist(a,center)-dist(b,center));
@@ -269,15 +270,30 @@
     }
     return null;
   }
-  function workRoute(world,p,task){
+  // The top of a two-block wall is above eye level. Only consider a
+  // normal jump when both the ascent and the landing cell are clear.
+  function reach(world,p,task){
+    const direct=interaction(world,p,task);
+    if(direct||task.op!=='place'||task.y<p.y+2||task.y>p.y+3)return direct;
+    const y=Math.round(p.y);
+    if(Math.abs(p.y-y)>.01)return null;
+    for(const dx of [-.3,.3])for(const dz of [-.3,.3]){
+      const x=Math.floor(p.x+dx),z=Math.floor(p.z+dz);
+      if(x===task.x&&z===task.z||!world.stand(x,y,z)||world.block(x,y+2,z)||world.block(x,y+3,z))return null;
+    }
+    const hit=interaction(world,{...p,y:y+1.249},task);
+    return hit?{...hit,jump:true}:null;
+  }
+  function workRoute(world,p,task,avoid=new Set()){
     const x=Math.floor(p.x),z=Math.floor(p.z),y=Math.round(p.y);
     if(Math.abs(p.y-y)>.12||!world.stand(x,y,z))return [];
     const start={x,z,parent:null},queue=[start],seen=new Set([key(x,z)]);
     for(let i=0;i<queue.length&&i<650;i++){
       const cur=queue[i],position={x:cur.x+.5,y,z:cur.z+.5};
-      if(interaction(world,position,task)&&!(cur.x===task.x&&cur.z===task.z&&task.y>=y-1&&task.y<=y+1)){
+      if(!avoid.has(key(cur.x,cur.z))&&reach(world,position,task)&&!(cur.x===task.x&&cur.z===task.z&&task.y>=y-1&&task.y<=y+1)){
         const path=[];for(let a=cur;a.parent;a=a.parent)path.push({x:a.x+.5,y,z:a.z+.5});
-        return path.reverse();
+        if(!path.length&&dist(p,position)>.08)path.push(position);
+        if(path.length)return path.reverse();
       }
       for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
         const nx=cur.x+dx,nz=cur.z+dz,k=key(nx,nz);
@@ -287,11 +303,54 @@
     }
     return [];
   }
-  function requiredPick(id){return [56,14,73,74,129].includes(id)?3:[15,21].includes(id)?2:1;}
+  const requiresPick=id=>ores.has(id)||[1,4,24,45,48,49,98,112,155,159,172,41,42,57,133].includes(id);
+  const identity=p=>p.x+','+p.y+','+p.z;
+  const builtBlocks=new Set([4,5,20,24,35,41,42,45,47,48,49,50,53,54,57,58,61,62,64,67,68,71,85,89,98,101,102,107,108,109,112,114,126,128,133,134,135,136,155,156,159,163,164,172]);
+  function likelyStructure(world,p){
+    if(builtBlocks.has(p.expected))return true;
+    return faces.some(([dx,dy,dz])=>builtBlocks.has(world.block(p.x+dx,p.y+dy,p.z+dz)));
+  }
+  function naturalTree(world,p){
+    // Only vertical trunks on natural soil with a canopy and no nearby
+    // construction. Leaves next to a log beam alone are not a tree.
+    let base=p.y;
+    while(base>0&&p.y-base<12&&logs.has(world.block(p.x,base-1,p.z)))base--;
+    if(![2,3,110].includes(world.block(p.x,base-1,p.z)))return false;
+    let leaves=0;
+    for(let y=base;y<=p.y+5;y++)for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+      const id=world.block(p.x+dx,y,p.z+dz);
+      if(id<0||builtBlocks.has(id))return false;
+      if(id===18||id===161)leaves++;
+    }
+    return leaves>=5;
+  }
+  function digArea(world,plan,built){
+    const {kind,size,center}=plan,tasks=[];
+    if(kind==='demolish'){
+      if(!built||xyz(center)!==xyz(built.center))return {error:'対象の建物を特定できないよ。取り壊せるのは、ここで僕が建てた直近の家だけだよ。'};
+      for(const t of built.blocks){
+        if(world.block(t.x,t.y,t.z)!==t.expected)return {error:'建てたときから形が変わっているので取り壊しは見送るね。'};
+        tasks.push({...t,op:'dig',attempts:0});
+      }
+      tasks.sort((a,b)=>b.y-a.y);
+    }else{
+      if(![3,5,7,9,11,13].includes(size))return {error:'一層の掘削は一辺3〜13の奇数の正方形で指定してね。'};
+      const r=(size-1)/2;
+      for(let x=center.x-r;x<=center.x+r;x++)for(let z=center.z-r;z<=center.z+r;z++){
+        const y=center.y,id=world.block(x,y,z);
+        if(!id)continue;
+        if(!natural.has(id)&&!ores.has(id))return {error:'指定範囲に掘れない物があるよ。範囲を狭めてね。'};
+        if(plan.material&&id!==plan.material)continue;
+        tasks.push({op:'dig',x,y,z,expected:id,attempts:0});
+      }
+    }
+    return {kind,label:kind==='demolish'?'家の取り壊し':'一層の掘削',tasks,center,size,total:tasks.length,done:0,skipped:0,started:Date.now()};
+  }
+  function requiredPick(id){return id===49?4:[56,14,73,74,129,41,57,133].includes(id)?3:[15,21,42].includes(id)?2:1;}
   function toolFor(inventory,id){
     const hot=inventory.slice(36,45);
     let index=-1;
-    if(ores.has(id)||id===1||id===4){
+    if(requiresPick(id)){
       const min=requiredPick(id);
       index=hot.findIndex(s=>s&&pickaxes.get(s.id)>=min);
       if(index<0)return null;
@@ -303,8 +362,9 @@
     if(index<0)index=0;
     return {index,time:logs.has(id)?(hot[index]&&axes.has(hot[index].id)?2200:3600):[2,3,12,13].includes(id)?1100:750};
   }
-  function materialFor(inventory,kind,preferred){
+  function materialFor(inventory,kind,preferred,strict=false){
     const fallback=kind==='flatten'||kind==='platform'?[3,4,1,5,24,45,98]:[5,4,45,98,1,24,35,112,159,172,48,3,17,162];
+    if(strict&&preferred){const index=inventory.slice(36,45).findIndex(s=>s?.id===preferred&&s.count>0);return index<0?null:{index,slot:inventory[36+index]};}
     const preference=preferred?[preferred,...fallback.filter(id=>id!==preferred)]:fallback;
     for(const id of preference){
       const index=inventory.slice(36,45).findIndex(s=>s&&s.id===id&&s.count>0&&materials.has(s.id));
@@ -373,37 +433,126 @@
   function nearbyNaturalLogs(world,center){
     const j=makeJob(world,'wood',center,5,'木材');
     if(!j.tasks)return j;
-    j.tasks=j.tasks.filter(t=>{
-      for(let dy=0;dy<=4;dy++)for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
-        if([18,161].includes(world.block(t.x+dx,t.y+dy,t.z+dz)))return true;
-      }
-      return false;
-    });
-    // Start with lower reachable logs; no digging building beams.
-    j.tasks.sort((a,b)=>a.y-b.y||dist(a,center)-dist(b,center));
+    j.tasks=j.tasks.filter(t=>naturalTree(world,t));
+    // Leave the base until last so the soil and canopy can still be
+    // checked immediately before removing each remaining section.
+    j.tasks.sort((a,b)=>b.y-a.y||dist(a,center)-dist(b,center));
     j.tasks.splice(8);j.total=j.tasks.length;return j;
   }
   const dangerMobs=new Set([50,51,52,54,55,57,59,60,61,62,65,66,67,68]);
   const foodMobs=new Set([90,91,92,93,101]);
 
   function commandChoice(message,pending=false){
+    if(/[?？「」『』]/.test(message))return null;
     const t=message.normalize('NFKC').replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ)/ig,'').replace(/[\s、。,.:：!！?？「」]/g,'').toLowerCase();
     if(/^(?:コマンド|command)(?:は)?(?:あり|有り|有|オン|on|使用する|使って|使う)(?:で|にして|でお願い|お願いします|にする)?$/.test(t))return true;
     if(/^(?:コマンド|command)(?:は)?(?:なし|無し|無|オフ|off|使用しない|使わない|使わないで)(?:で|にして|でお願い|お願いします|にする)?$/.test(t))return false;
+    if(/^(?:コマンド|command)(?:は|を)?(?:自由に|好きに)?(?:使って(?:も)?(?:いい|ええ)|許可する|使ってくれ|ありにして)(?:よ|ね|で|ぞ)?$/.test(t))return true;
+    if(/^(?:コマンド|command)(?:は|を)?(?:禁止|使わずに|無しで|使ったらだめ|使わんといて)(?:ね|お願い)?$/.test(t))return false;
+    if(pending&&/^(?:自由に)?使って(?:も)?(?:いい|ええ)(?:よ|で|ぞ)?$/.test(t))return true;
+    if(pending&&/^(?:使わないで|使わんといて|使わなくていい)(?:ね|よ)?$/.test(t))return false;
     if(pending&&/^(?:あり|有り|有|はい|yes|on)(?:で|お願いします|でお願い)?$/.test(t))return true;
     if(pending&&/^(?:なし|無し|無|いいえ|no|off)(?:で|お願いします|でお願い)?$/.test(t))return false;
     return null;
   }
-  const commandBlocks={1:'stone',3:'dirt',4:'cobblestone',5:'planks',17:'log',24:'sandstone',35:'wool',45:'brick_block',48:'mossy_cobblestone',98:'stonebrick',112:'nether_brick',159:'stained_hardened_clay',172:'hardened_clay'};
+  const blockNames={
+    1:['石','stone'],3:['土','dirt'],4:['丸石','cobblestone'],5:['板材','planks'],17:['原木','log'],
+    20:['ガラス','glass'],24:['砂岩','sandstone'],35:['羊毛','wool'],41:['金ブロック','gold_block'],
+    42:['鉄ブロック','iron_block'],45:['レンガ','brick_block'],48:['苔石','mossy_cobblestone'],
+    49:['黒曜石','obsidian'],50:['松明','torch'],54:['チェスト','chest'],57:['ダイヤブロック','diamond_block'],
+    58:['作業台','crafting_table'],61:['かまど','furnace'],89:['グロウストーン','glowstone'],
+    98:['石レンガ','stonebrick'],112:['ネザーレンガ','nether_brick'],133:['エメラルドブロック','emerald_block'],
+    155:['クォーツブロック','quartz_block'],159:['色付き粘土','stained_hardened_clay'],172:['堅焼き粘土','hardened_clay']
+  };
+  const blockAliases=[
+    [/石れんが|石レンガ|石煉瓦/,98],[/ネザー(?:レンガ|れんが)/,112],[/苔(?:むした)?丸石|苔石/,48],
+    [/ダイヤ(?:モンド)?(?:の)?ブロック/,57],[/鉄の?ブロック/,42],[/金の?ブロック/,41],[/エメラルドの?ブロック/,133],
+    [/黒曜石/,49],[/砂岩/,24],[/丸石/,4],[/原木|丸太/,17],[/たいまつ|タイマツ/,50],[/れんが|煉瓦/,45],
+    [/硝子/,20],[/かまど|カマド/,61],[/木材|板材|木造|木製/,5],
+    ...Object.entries(blockNames).filter(([id])=>+id!==1&&+id!==3).map(([id,[name]])=>[new RegExp(name),+id]),
+    [/木(?!こり|を切|を伐)/,5],[/土(?!地)/,3],[/(?:^|[^鉱炭宝発赤])石(?!炭|英)/,1]
+  ];
+  const furnishing=new Set([50,54,58,61]);
+  const commandBlocks=Object.fromEntries(Object.entries(blockNames).map(([id,[,name]])=>[id,name]));
+  function namedBlock(text){return blockAliases.find(([re])=>re.test(text))?.[1];}
   function jobMaterial(kind,message){
-    if(kind==='flatten')return 3;
-    if(/石レンガ/.test(message))return 98;
-    if(/レンガ/.test(message))return 45;
-    if(/砂岩/.test(message))return 24;
-    if(/丸石/.test(message))return 4;
-    if(/石で|石の/.test(message))return 1;
-    if(/木|板材/.test(message))return 5;
-    return kind==='platform'?4:5;
+    return namedBlock(message)??(kind==='flatten'?3:kind==='platform'?4:5);
+  }
+  const xyz=p=>[p.x,p.y,p.z].map(Math.floor).join(' ');
+  const point=p=>({x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)});
+  const names=/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ|チャッピ|ちゃっぴ)[、,：:!！?？\s]*/ig;
+  function requestText(text){
+    return text.normalize('NFKC').replace(names,'').replace(/\s+$/,'').replace(/[−ー](?=\d)/g,'-').replace(/[、，]/g,',').trim();
+  }
+  // A ray from the owner's eyes. Stop at the first unloaded cell, never
+  // project through a wall. Keep the hit and adjacent cells distinct.
+  function sight(world,owner){
+    if(!Number.isFinite(owner.pitch)||!Number.isFinite(owner.yaw))return null;
+    const a=owner.yaw*Math.PI/180,b=owner.pitch*Math.PI/180,from=eye(owner);
+    const d={x:-Math.sin(a)*Math.cos(b),y:-Math.sin(b),z:Math.cos(a)*Math.cos(b)};
+    const cell=point(from),axes=['x','y','z'];
+    for(let n=0;n<48;n++){
+      let axis,t=Infinity;
+      for(const k of axes){
+        if(Math.abs(d[k])<1e-9)continue;
+        const gap=(cell[k]+(d[k]>0?1:0)-from[k])/d[k];
+        if(gap<t){axis=k;t=gap;}
+      }
+      if(t>16||!axis)return null;
+      const near={...cell};cell[axis]+=Math.sign(d[axis]);
+      const block=world.block(cell.x,cell.y,cell.z);
+      if(block<0)return null;
+      if(!passBlocks.has(block))return {hit:cell,near};
+    }
+    return null;
+  }
+  const relative=/(?:右斜め前|左斜め前|右前|左前|右後ろ|左後ろ|目の前|目のまえ|正面|真ん前|前方|まえ|前|うしろ|後ろ|背後|後方|右(?:側|手)?|左(?:側|手)?|みぎ|ひだり|真上|真下|東|西|南|北)/;
+  const sightWords=/これを壊|このブロック|あそこ|そこ(?!ら)|あっち|ここを見|見て(?:い?る|ん|た)|狙って|照準|(?:カーソル|視線|視点)の?先|指して/;
+  function locate(world,owner,text,kind,size){
+    const s=requestText(text).replace(/(?:名前|前回|さっきの前)/g,'');
+    const labeled=s.replace(/\d+\s*[xX×*]\s*\d+/g,'').replace(/([xyz])\s*[:=]?\s*([+~\d-]+)/ig,' $2 ');
+    const m=labeled.match(/(?:^|[^\d.+~\-])(~[+-]?\d+|~|[+-]?\d+)[,\s]+(~[+-]?\d+|~|[+-]?\d+)[,\s]+(~[+-]?\d+|~|[+-]?\d+)(?![\d.~+\-]|[,\s]+\d)/);
+    if(m){
+      const dest={};
+      for(const [i,k] of ['x','y','z'].entries()){
+        const v=m[i+1];
+        if(v.startsWith('~')&&!owner)return {error:'相対座標の基準が見えないよ。こっちに来てくれる？'};
+        dest[k]=v.startsWith('~')?Math.floor(owner[k])+Number(v.slice(1)):Number(v);
+      }
+      if(Object.values(dest).every(Number.isSafeInteger)&&Math.abs(dest.x)<30000000&&Math.abs(dest.z)<30000000&&dest.y>=1&&dest.y<=255)return {center:dest};
+      return {error:'座標が範囲外だよ。X Y Z の順にもう一度教えて。'};
+    }
+    if(/座標|[xyz]\s*[:=]?\s*[-\d~]|~|[-\d]\s*,\s*[-\d]|\d\s+[-\d]/i.test(s.replace(/\d+\s*[x×*]\s*\d+/ig,'')))
+      return {error:'座標は「100 64 -20」のように、X Y Z の3つを整数で教えてね。'};
+    // 「右に3マス、そこに」 refers to the offset, not the crosshair.
+    const dir=relative.exec(s)?.[0];
+    if(sightWords.test(dir?s.replace(/そこに|そこへ/g,''):s)){
+      const ray=owner&&sight(world,owner);
+      if(!ray)return {error:'どのブロックか見えなかったよ。16マス以内の地面に照準を合わせるか、座標を教えて。'};
+      const above={...ray.hit,y:ray.hit.y+1};
+      return {center:kind==='dig'?ray.hit:kind==='place'&&!/上に|上へ/.test(s)?ray.near:above,ray};
+    }
+    if(!dir&&!/ここ|足元|足下|この辺|周り|まわり|今いる|この場所|現在地/.test(s))return null;
+    if(!owner)return {error:'今はそっちが見えないよ。近くに来るか座標で教えてね。'};
+    const center=point(owner);
+    if(!dir)return {center};
+    const count=s.match(/(\d+)\s*(?:マス|ます|ブロック)(?:先|分)?(?:の)?(?:前|右|左|後ろ|上|下|東|西|南|北|まえ|うしろ)/)
+      ||s.slice(s.indexOf(dir)+dir.length).match(/^\s*(?:に|へ|の|から)?\s*(\d+)\s*(?:マス|ます|ブロック|m|先)/i);
+    const radius=['house','platform','flatten','floor'].includes(kind)?Math.floor(size/2):0;
+    const distance=count&&!/マスの(?:高さの)?柱/.test(s)?Number(count[1]):radius+1;
+    if(distance<1||distance>64)return {error:'距離は1〜64マスでお願い。'};
+    if(dir==='真上'||dir==='真下'){center.y+=dir==='真上'?distance:-distance;return {center};}
+    const cardinal={東:[1,0],西:[-1,0],南:[0,1],北:[0,-1]};
+    let delta=cardinal[dir];
+    if(!delta){
+      if(!Number.isFinite(owner.yaw))return {error:'まだ向きが分からないよ。少し視点を動かしてもう一度言ってね。'};
+      const turn=/右前|右斜め前/.test(dir)?45:/左前|左斜め前/.test(dir)?-45:dir==='左後ろ'?-135:dir==='右後ろ'?135:
+        /右|みぎ/.test(dir)?90:/左|ひだり/.test(dir)?-90:/後|うしろ/.test(dir)?180:0;
+      const angle=Math.round((owner.yaw+turn)/45)*Math.PI/4;
+      delta=[Math.round(-Math.sin(angle)),Math.round(Math.cos(angle))];
+    }
+    center.x+=delta[0]*distance;center.z+=delta[1]*distance;
+    return {center};
   }
   function workCommand(task,material){
     if(![task.x,task.y,task.z].every(Number.isSafeInteger)||Math.abs(task.x)>30000000||Math.abs(task.z)>30000000||task.y<1||task.y>255)return null;
@@ -430,34 +579,139 @@
       }
       return find(v.extra,depth+1);
     }
-    const translated=find(c);if(translated)return translated;
-    const m=plain(c).replace(/§[0-9a-fk-or]/ig,'').match(/^<([A-Za-z0-9_]{1,16})>\s*(.*)$/s);
-    return m?{name:m[1],message:m[2]}:null;
+    return find(c);
+  }
+  // First classify the whole utterance. A topic match only identifies what
+  // someone is talking about; it never grants permission to run a job.
+  const stops=/^(?:あっ?|今すぐ|一旦|いったん|ちょっと|全部|すぐ|もう|作業を?|それ|やっぱり?|今の|その|を|で|[ ,])*(?:止めて|止まって|とめて|とまって|待って|待機(?:して)?|動かないで|中断(?:して)?|ストップ|中止(?:して)?|キャンセル(?:して)?|やめて|やめよう|やめろ|やめといて|ついてこないで|なしでいい|いいや|もういい|stop|stay)(?:くれる|ください|よ|ね|な|や|ほしい|下さい|おいて|くれ|もらえる|もらっていい)*[!?。]*$/i;
+  const negated=/(?:し|やら|掘ら|壊さ|建て|置か|切ら|作ら|造ら|集め|来|ついて来|動か|やん|入れ|使わ)(?:ないで|なくて|ない(?:よ|ね|$)|んといて)|禁止|すんな|しないこと|やめて|ほしくない/;
+  const report=/昨日|きのう|先日|この前|前回|去年|昔|かつて|さっき.*(?:した|やった|頼んだ)|[「『"“””」』]|(?:って|と)(?:言|書|聞|頼|話|いう|呼)|(?:して|建てて|置いて|作って|掘って)(?:た|いた|あった|くれた|ほしかった)|(?:した|やった|作った|掘った|置いた|建てた|だった|してる|している)(?:んだ|んや|よ|ね|な|で|けど|だけ|わ|ぞ|かな)*[!。]*$/;
+  const deferred=/あとで|後で|いつか|そのうち|明日|来週|今度|みんなで|一緒に.*しよう|あとから|の予定|つもり|しよう|しよっ|しませんか|作ろう|建てよう|やろう|置こう|掘ろう|たいな|したい|したら|だったら|できたら|ならば|とかどう|しなくても|の話|するかも/;
+  const workEnd=/(?:(?:を|で|に|の|から|って|、|,|^)?(?:お願い(?:します|したい)?|たのむ|頼む|頼みたい|よろしく)|やって|して|しといて|やっといて|始めて|始めろ|つくって|作って|造って|作れ|建てて|たてて|建てろ|建てといて|作っといて|置いて|おいて|置いといて|置け|掘って|ほって|掘れ|並べて|切って|立てて|伐って|敷いて|敷き詰めて|集めて|取って|採って|壊して|どけて|取り除いて|手伝って|ならして|変えて|ちょうだい)(?:くれ|ください|下さい|ほしい|欲しい|もらいたい|貰いたい|ね|よ|や|な|おいて|くれない|くれる|もらえる|くれへん|くれん|くれますか|もらえますか|もらっていい|もらってもいい|もらえない|かな|んだけど|んやけど)*[!。]*$/;
+  const siteWords=/ここ|そこ|目の(?:前|まえ)|正面|(?:俺|自分|僕|私|ぼく|主)の前|前に|足元|この辺|真上|真下|右|左|うしろ|後ろ|視線|照準|見てる|見ている|座標|~|\d+[,\s]+[+\-\d]|[xX]\s*[:=]?\s*[-\d]+.*[yY]/;
+  const affirmative=/^(?:じゃあ|それなら|なら|では|ほな)?[, ]*(?:それで|そのまま|その場所で|その通りに)?(?:お願い(?:します)?|頼む|やって(?:みて)?|始めて|進めて|そうして|よろしく)[!。]*$/;
+  const questionWords=/でき[るそま]|できんの|出来る|方法|やり方|どうや[っる]|作れる|建てられる|建てれる|置ける|足り[るそな]|何(?:個|マス|ブロック|が必要)|どれくらい|どのくらい|いくつ|必要|広さは|可能|[?]|どう思う|どんな|作り方|教えて|おすすめ|どうかな|やるの$|できますか|だろうか/;
+  function speechAct(s,kind,material){
+    if(stops.test(s))return 'stop';
+    if(report.test(s))return 'chat';
+    if(negated.test(s))return 'negative';
+    if(deferred.test(s))return 'proposal';
+    if(/説明|相談|報告|想像|練習|真似|話を|話して|と言った|みたいな|例えば|例え[ば話]|代わりに言|試しに言|予定|もし[、,も]?|つもり|仮定|意味|頼んだら|頼んで|してほしくない|してみたい|してみよう|やってみよう|今はいい|なくていい|必要ない/.test(s))return 'chat';
+    if(questionWords.test(s.replace(/できるだけ/g,'')))return 'question';
+    if(/(?:思う|話して|考えて|好き|嫌い|楽しい|うれしい|よかった|したこと|仮に|もしも|例えば|ふり|つもり|かどうか|って感じ|の意味|でしょ|について|と言われ|と頼まれ)/.test(s))return 'chat';
+    if(workEnd.test(s)||affirmative.test(s))return 'request';
+    // Short, fully specified construction orders. Destructive operations
+    // always need an imperative, even if a site and size have been mentioned.
+    const object=s.split(/[にへ]/).at(-1).trim().replace(/(?:を|で)?[!。]*$/,'');
+    if(siteWords.test(s)&&material&&(
+      (kind==='place'&&object===blockNames[material][0])||
+      (kind==='house'&&/^(?:木|木材|板材|石|丸石|レンガ|石レンガ|れんが|ガラス|土|原木|砂岩)(?:の|で)(?:小屋|家)$/.test(object))
+    ))return 'request';
+    return 'fragment';
+  }
+  const features=[
+    ['house',/家(?!族|具|庭)|小屋|おうち|お家|住宅|拠点|住める|住処|雨宿り|寝泊まり|避難所|雨風|住む場所|屋根付き|house|build/i],
+    ['wall',/壁|塀|かべ|目隠し/],['pillar',/柱|はしら/],['floor',/床|ゆか|敷き詰め/],
+    ['line',/並べ|一列|まっすぐ|一直線/],['platform',/足場|platform/i],
+    ['flatten',/整地|平[ら坦]|たいら|地面.*なら|土地.*なら|でこぼこ|凸凹|flatten/i],
+    ['place',/置[いきけくこ]|(?:^|[^て])おいて|設置|置ける|置かず|松明.*立て/],
+    ['dig',/壊[しせす]|どけて|取り除|撤去/],
+    ['wood',/伐採|木こり|木.*(?:切|伐|取|集|欲|ほし)|(?:切|伐|集め).*木|wood|chop/i],
+    ['mine',/採掘|採って|掘[っりるれ]|ほって|鉱石|(?:石|鉄|ダイヤ|金|石炭|レッドストーン|エメラルド|ラピスラズリ).*(?:集め|取って|ほし|欲し)|mine/i],
+    ['craft',/クラフト|(?:板材|棒|作業台).*(?:作|つく)|(?:作って|つくって).*(?:板材|棒|作業台)/],
+  ];
+  const buildingKinds=new Set(['house','wall','pillar','line','floor','platform','place']);
+  const labels={demolish:'取り壊し',excavate:'一層の掘削',house:'家',wall:'壁',pillar:'柱',floor:'床',line:'ブロックの列',platform:'足場',place:'設置',dig:'撤去',mine:'採掘',wood:'木材集め',flatten:'整地'};
+  function understand(message){
+    const text=requestText(message);
+    const s=text.replace(/(して|やって|建てて|置いて|作って|掘って)(?:くれ(?:る|ない)|もらえ(?:る|ない)|もらって(?:も)?いい|くれへん|くれん)(?:かな|か)?\?*$/,'$1お願い');
+    let kind=features.find(([,re])=>re.test(s))?.[0];
+    const target=s.split(/(?:ではなく|じゃなく(?:て)?|の代わりに)/).at(-1);
+    let material=namedBlock(target);
+    if(!material&&buildingKinds.has(kind)){
+      if(/ダイヤ(?:モンド)?(?:の|で|を|製)/.test(target))material=57;
+      else if(/鉄(?:の|で|を|製)/.test(target))material=42;
+      else if(/金(?:の|で|を|製)/.test(target))material=41;
+    }
+    if(/取り壊|解体|壊[しせす]|どけて|取り除|撤去/.test(target)||material&&/取って|採って|掘って/.test(target)&&!['wood','mine'].includes(kind))kind='dig';
+    if(kind==='craft'&&/作業台/.test(s)&&/目の前|そこに|ここに|座標|見てる|右に|左に/.test(s))kind='place';
+    if(!kind&&material&&!/集め|取って|持って|渡して|ちょうだい/.test(s)&&/(?:ここ|そこ|目の前|足元|右|左|に|へ|~|\d+[, ]|見てる)/.test(s))kind='place';
+    if(!kind&&/建築|建てて|作って|つくって|造って|建てたい|何か建|作業して|何.*(?:建て|作れ)/.test(s))kind='unspecified';
+    if(kind==='dig'&&/家|小屋|建物/.test(s))kind='demolish';
+    if((kind==='mine'||kind==='dig')&&/\d+\s*[xX×*]\s*\d+/.test(s))kind='excavate';
+    const act=speechAct(s,kind,material);
+    return {text:s,kind,material,act,query:act==='question',order:act==='request'};
   }
   function intent(message){
-    const s=message.normalize('NFKC').replace(/(?:@?chappy|チャッピー|ちゃっぴー|チャッピイ|チャッピ)[、,：:!！?？\s]*/ig,'').trim();
-    if(/待って|待機|止ま|ついてこない|ストップ|中止|キャンセル|作業やめ|しないで|やらないで|掘らないで|壊さないで|建てないで|stay|stop/i.test(s))return 'stay';
-    if(/作業.*(状況|進捗|どう)|進捗|残り|job status/i.test(s))return 'jobstatus';
-    if(/再開|続けて|resume/i.test(s))return 'resume';
-    if(/自立.*(?:なし|オフ|やめ)|自動.*(?:なし|オフ)|auto off/i.test(s))return 'autoOff';
-    if(/自立|サバイバル|自動生活|auto survival/i.test(s))return 'autoOn';
-    if(/持ち物|持ち物確認|インベントリ|inventory/i.test(s))return 'inventory';
-    if(/(?:できる[?？]|できるの[?？]?|何ができる|できますか|方法を教えて|やり方を教えて)/.test(s))return 'help';
-    if(/(?:クラフト|作って).*(?:板材|棒|作業台)|(?:板材|棒|作業台).*(?:クラフト|作って)/.test(s))return 'craft';
-    if(/整地|平らに|地面.*なら|土地.*なら|flatten/i.test(s))return 'flatten';
-    if(/家を|家建て|建築|小屋|家作|家.*(?:建て|作[っる]|造)|house|build/i.test(s))return 'house';
-    if(/足場|床|platform/i.test(s))return 'platform';
-    if(/木を|木材|原木|伐採|木集|木.*(?:切|伐|取|集)|wood|chop/i.test(s))return 'wood';
-    if(/採掘|掘って|鉱石|石を|丸石|ダイヤ|鉄を|mine/i.test(s))return 'mine';
-    if(/守って|護衛|助けて|戦って|guard|protect/i.test(s))return 'guard';
-    if(/上を向|顔.*上げ|こっち.*見|こっち向|こちら.*向|顔.*見|look/i.test(s))return 'look';
-    if(/ついて|こっち|おいで|一緒に|集合|来て|きて|追従|follow|come/i.test(s))return 'follow';
+    const {text:s,kind,act,order}=understand(message);
+    if(act==='stop'||act==='negative')return 'stay';
+    if(act==='proposal'||act==='chat')return 'discussion';
+    if(/作業.*(?:状況|進捗|どう)|進捗|残り|あとどれ|終わった|どこまで|今.*(?:して|やって|やっ)る|job status/i.test(s))return 'jobstatus';
+    if(/持ち物|インベントリ|inventory|何.*持って/i.test(s))return 'inventory';
+    if(/何ができ|使い方|ヘルプ|help/i.test(s))return 'help';
+    if(kind&&act==='question')return 'help';
+    if(act!=='question'){
+      if(/^(?:作業を?|その作業を?|さっきの作業を?)?(?:再開(?:して)?|続けて|つづけて|resume)[ねよ!。]*$/i.test(s))return 'resume';
+      if(/^(?:自立(?:生活|サバイバル)?|自動生活|自動)(?:モード)?(?:は|を|に)?(?:なし|オフ|やめて|解除|止めて)(?:にして|して)?[!。]*$|^auto off$/i.test(s))return 'autoOff';
+      if(/^(?:(?:自立(?:生活|サバイバル)?|自動生活)(?:モード)?(?:を|で|に)?(?:して|開始して|始めて|やって|お願い|オンにして|ONにして)|自分でサバイバルして|auto survival)(?:ね|よ|ください|くれ|ほしい|欲しい|お願い)*[!。]*$/i.test(s))return 'autoOn';
+      if(/^(?:こっちに|僕のところに|ここに)?(?:tp|テレポート|ワープ)(?:して|してきて|お願い)[!。]*$/i.test(s))return 'tp';
+      if(order&&kind)return kind;
+      if(/^(?:俺を|私を|僕を)?(?:守って|護衛して|助けて|guard|protect)[ねよ!。]*$/i.test(s))return 'guard';
+      if(/^(?:上を向いて|顔を上げて|こっちを?見て|こっち向いて|こちらを?向いて|look)[ねよ!。]*$/i.test(s))return 'look';
+      if(/^(?:また|僕に|私に|俺に|後ろから|これから|ずっと|一緒に)*(?:ついて(?:きて|来て|おいで)|こっち(?:に)?(?:来て|きて)|おいで|追従して|follow|come)(?:ね|よ|ください|くれ|ほしい|欲しい|お願い)*[!。]*$/i.test(s))return 'follow';
+    }
     if(/体力|お腹|空腹|元気|health|status|状況/i.test(s))return 'status';
-    if(/座標|どこ|位置|coords/i.test(s))return 'coords';
-    if(/ありがとう|サンキュー|thanks/i.test(s))return 'thanks';
-    if(/こんにちは|こんばんは|おはよう|やっほ|よろしく|hello|^hi$/i.test(s)||!s)return 'hello';
-    if(/集め|建て|クラフト|作って|渡して/i.test(s))return 'unavailable';
-    return 'help';
+    if(!kind&&/どこにいる|今どこ|^(?:今の|現在の)?座標[は?]*$|今の位置|coords/i.test(s))return 'coords';
+    if(/ありがとう|ありがと|助かった|サンキュー|おおきに|あざす|thanks/i.test(s))return 'thanks';
+    if(/こんにちは|こんちは|こんばんは|おはよ|やっほ|よろしく|こんちゃ|ただいま|おーい|hello|^hi$/i.test(s)||!s)return 'hello';
+    return 'talk';
+  }
+  // Extract independent constraints first. Resolve anaphora against just
+  // the owner's last request, never another player's chat or a different world.
+  function dimensions(text,kind,prior){
+    const pair=text.match(/(\d+)\s*[xX×*]\s*(\d+)/);
+    const length=text.match(/(?:横|幅|長さ|一辺)(?:が|は|の)?\s*(\d+)/);
+    const height=text.match(/(?:高さ|縦)(?:が|は|の)?\s*(\d+)/);
+    const count=text.replace(/\d+\s*(?:マス|ブロック)(?:先|前|右|左|後ろ)/g,'').match(/(\d+)\s*(?:個|本|段|つ|マス四方|ブロック分)/);
+    const value=count?Number(count[1]):null;
+    const size=pair?+pair[1]:length?+length[1]:/小さ|ちっちゃ/.test(text)?3:/大き|広め|でか/.test(text)?9:prior?.size??5;
+    const high=height?+height[1]:pair?+pair[2]:prior?.height??3;
+    if(kind==='pillar'){
+      const pole=text.match(/(\d+)\s*マスの(?:高さの)?柱/);
+      return {size:1,height:height?high:pole?+pole[1]:value??prior?.height??4};
+    }
+    if(kind==='wall')return {size,height:high};
+    if(kind==='line')return {size:value??size,height:1};
+    if(kind==='floor')return {size,height:pair?high:size};
+    if(['mine','wood'].includes(kind))return {size:5,limit:value??prior?.limit};
+    if(kind==='place'&&value>1)return {error:'何個も置くなら、どんな並べ方にしよう？'};
+    if(kind==='house'&&height)return {error:'家の高さは普通の家が3マス、窓付きが5マスだよ。どんな形にしたい？'};
+    return {size:pair&&high!==size?0:size};
+  }
+  function shapeJob(world,plan){
+    const {kind,center,size,height,material,yaw}=plan;
+    if(size<1||size>13||height<1||height>13)return {error:'幅と高さはそれぞれ1〜13マスに収めてほしいな。'};
+    const tasks=[],axis=Math.round((yaw||0)/90)*Math.PI/2;
+    const dx=Math.round(Math.cos(axis)),dz=Math.round(Math.sin(axis));
+    const width=kind==='place'||kind==='dig'?1:size;
+    const rows=kind==='floor'?height:1,levels=kind==='pillar'||kind==='wall'?height:1;
+    for(let h=0;h<levels;h++)for(let row=0;row<rows;row++)for(let col=0;col<width;col++){
+      const offset=col-Math.floor((width-1)/2),depth=row-Math.floor((rows-1)/2);
+      const x=center.x+offset*dx-depth*dz,y=center.y+h,z=center.z+offset*dz+depth*dx;
+      if(y<1||y>255||Math.abs(x)>=30000000||Math.abs(z)>=30000000)return {error:'そこは作業できる範囲を超えているよ。'};
+      const id=world.block(x,y,z);
+      if(id<0)return {error:'その場所はまだ見えないよ。近くまで一緒に行こう。'};
+      if(kind==='dig'){
+        if(!natural.has(id)&&!logs.has(id)&&!ores.has(id)&&id!==4)return {error:'そこは空気か、壊すと危ないブロックだよ。'};
+        if(material&&id!==material)return {error:'そこに指定のブロックが見当たらないよ。'};
+      }else{
+        if(id===material)continue;
+        if(id!==0)return {error:xyz({x,y,z})+' は埋まってるよ。今のブロックを残して別の場所にしようか？'};
+        if(material===50&&!floorBlocks.has(world.block(x,y-1,z)))return {error:'松明を立てるには、下にしっかりしたブロックが必要だよ。'};
+      }
+      tasks.push({x,y,z,op:kind==='dig'?'dig':'place',expected:id,attempts:0,group:h});
+    }
+    return {kind,label:labels[kind],tasks,center,size,total:tasks.length,done:0,skipped:0,started:Date.now()};
   }
   const testMode=typeof window==='undefined';
   if(!testMode&&!/^\/play\/(?:index\.html)?$/.test(location.pathname))return;
@@ -469,6 +723,8 @@
       this.position=null;this.health=20;this.food=20;this.path=[];this.lastPlan=0;this.lastSay=0;
       this.serial=Promise.resolve();this.pendingBytes=0;this.sentLogin=false;
       this.inventory=Array(45).fill(null);this.heldSlot=0;this.job=null;this.workAction=null;
+      this.dialogue=[];this.thinking=null;
+      this.halted=false;this.tpPending=null;this.tpDenied=false;this.draft=null;this.recentOrder=null;
       this.commands=null;this.promptSent=false;this.lastWorkNotice=0;
       this.chatQueue=[];this.lastReplyAt=0;this.lastSpeaker=null;this.lookUntil=0;this.pendingRequest=null;this.lastPromptAt=0;this.lastOwnerChat=0;
       this.auto=false;this.cursor=null;this.inventoryVersions=Array(45).fill(0);this.cursorVersion=0;this.inventoryAction=0;this.invPending=null;this.craft=null;this.invSync=false;this.activeWindow=0;this.pickups=[];this.eating=null;this.lastFoodAttempt=0;this.resourceParent=null;
@@ -557,25 +813,48 @@
           this.send(packet(0x15,str('ja_JP'),4,0,1,127));break;
         case 0x02:{const raw=r.string(),m=playerChat(raw);if(m)this.chat(m);else this.systemChat(raw);break;}
         case 0x06:
-          this.health=r.f32();this.food=r.vint();if(this.health<=0){this.pauseWork('死亡したので作業を一時停止');this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
-        case 0x07:this.cancelWork();this.abortInventory();this.pickups=[];this.eating=null;this.dimension=r.i32();r.u8();this.gameMode=r.u8();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
+          this.health=r.f32();this.food=r.vint();if(this.health<=0){this.tpPending=null;this.pauseWork('死亡したので作業を一時停止');this.mode='stay';this.path=[];this.say('やられちゃった…。復活するね。');setTimeout(()=>{if(!this.ended)this.send(packet(0x16,vi(0)));},1500);}break;
+        case 0x07:this.dropThought();this.built=null;this.confirmation=null;this.pendingRequest=null;this.dialogue=[];this.tpPending=null;this.arrival=null;this.draft=null;this.recentOrder=null;this.cancelWork();this.abortInventory();this.pickups=[];this.eating=null;this.dimension=r.i32();r.u8();this.gameMode=r.u8();this.world.clear();this.entities.clear();this.position=null;this.path=[];break;
         case 0x08:{
           const p={x:r.f64(),y:r.f64(),z:r.f64(),yaw:r.f32(),pitch:r.f32()},f=r.u8(),old=this.position||{x:0,y:0,z:0,yaw:0,pitch:0};
           for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(f&(1<<i))p[k]+=old[k];
-          this.position=p;this.path=[];this.send(posPacket(p,false));
+          if(this.tpPending?.sent){
+            const {target,destination}=this.tpPending;
+            this.tpPending=null;
+            if(xyz(p)===xyz(destination)){
+              this.arrival={at:Date.now(),pose:target};
+              this.show('TP完了・'+xyz(p));
+            }
+          }
+          this.jump=null;this.position=p;this.path=[];this.send(posPacket(p,false));
           // Keep the spawn position acknowledgement exact, then lift the head.
           p.pitch=0;this.aimAt(this.ownerEntity(),true);
           if(this.state!=='playing'){this.state='playing';clearTimeout(this.timeout);this.show('参加成功！ 操作する人：'+this.owner+'。ゲーム内であり／なしを選んでね。');
-            this.say('こんにちは！ Chappyだよ。コマンドあり・なし、どっちにする？「あり」か「なし」で答えてね。');this.promptSent=true;this.lastPromptAt=Date.now();this.timer=setInterval(()=>{try{this.tick();}catch(err){this.stop('Chappyだけ停止しました：'+(err?.message||'内部エラー'));}},100);}
+            this.say('チャッピーだよ。コマンドあり・なしの希望を教えてね。「使っていいよ」「使わないで」みたいに話してくれたら分かるよ。');this.promptSent=true;this.lastPromptAt=Date.now();this.timer=setInterval(()=>{try{this.tick();}catch(err){this.stop('Chappyだけ停止しました：'+(err?.message||'内部エラー'));}},100);}
           break;
         }
-        case 0x0c:{const eid=r.vint(),uuid=r.uuid();this.entities.set(eid,{uuid,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
+        case 0x0c:{const eid=r.vint(),uuid=r.uuid();this.entities.set(eid,{uuid,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32,yaw:r.angle(),pitch:r.angle()});break;}
         case 0x0d:{const id=r.vint(),collector=r.vint();this.entities.delete(id);if(collector===this.entityId)this.pickedUp=(this.pickedUp||0)+1;break;}
         case 0x0e:{const eid=r.vint(),object=r.i8();this.entities.set(eid,{object,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32,spawned:Date.now()});break;}
         case 0x0f:{const eid=r.vint(),mob=r.u8();this.entities.set(eid,{mob,x:r.i32()/32,y:r.i32()/32,z:r.i32()/32});break;}
         case 0x13:{const n=r.vint();if(n>4096)throw Error('entity count');for(let i=0;i<n;i++)this.entities.delete(r.vint());break;}
-        case 0x15:case 0x17:{const e=this.entities.get(r.vint());if(e){e.x+=r.i8()/32;e.y+=r.i8()/32;e.z+=r.i8()/32;}break;}
-        case 0x18:{const e=this.entities.get(r.vint());if(e){e.x=r.i32()/32;e.y=r.i32()/32;e.z=r.i32()/32;}break;}
+        case 0x15:case 0x16:case 0x17:{
+          const e=this.entities.get(r.vint());if(!e)break;
+          if(id!==0x16){e.x+=r.i8()/32;e.y+=r.i8()/32;e.z+=r.i8()/32;}
+          if(id!==0x15){e.yaw=r.angle();e.pitch=r.angle();}
+          break;
+        }
+        case 0x18:{
+          const e=this.entities.get(r.vint());if(!e)break;
+          const next={x:r.i32()/32,y:r.i32()/32,z:r.i32()/32,yaw:r.angle(),pitch:r.angle()};
+          // S18 is also a periodic resync. A vanilla relative movement has
+          // a signed byte per axis, so a 4+ block jump cannot be one.
+          const jumped=['x','y','z'].some(k=>Math.abs(next[k]-e[k])>=4);
+          Object.assign(e,next);
+          if(jumped&&e.uuid&&this.ownerEntity()===e)this.ownerTeleported('entity',e);
+          break;
+        }
+        case 0x19:{const e=this.entities.get(r.vint());if(e?.uuid)e.yaw=r.angle();break;}
         case 0x21:{const x=r.i32(),z=r.i32(),whole=!!r.u8(),mask=r.u16();this.world.load(x,z,mask,r.take(r.vint()),whole);break;}
         case 0x22:{const x=r.i32(),z=r.i32(),n=r.vint();if(n>65536)throw Error('block count');for(let i=0;i<n;i++){const h=r.u8(),y=r.u8();this.world.change(x*16+(h>>4),y,z*16+(h&15),r.vint());}break;}
         case 0x23:{const p=r.position();this.world.change(p.x,p.y,p.z,r.vint());break;}
@@ -587,6 +866,7 @@
           break;
         }
         case 0x09:this.heldSlot=r.u8();break;
+        case 0x2b:if(r.u8()===3)this.gameMode=r.f32();break;
         case 0x2d:{this.activeWindow=r.u8();this.send(packet(0x0d,this.activeWindow));this.activeWindow=0;this.abortInventory('別の画面を閉じたよ。');break;}
         case 0x2e:{r.u8();this.activeWindow=0;break;}
         case 0x2f:{const win=r.i8(),slot=r.u16(),item=readSlot(r);if(win===-1&&slot===65535){this.cursor=item;this.cursorVersion++;if(this.invSync)this.invCursorSync=true;}else if(win===0&&slot<45)this.setInv(slot,item);else if(win===-2&&slot<36)this.setInv(slot<9?36+slot:slot,item);if(this.invSync&&this.invItemsSync&&this.invCursorSync)this.invSync=false;break;}
@@ -608,11 +888,15 @@
     }
     say(message,priority=this.responding===true){
       if(this.state!=='playing'||this.ended)return false;
-      const text=[...String(message)].slice(0,95).join('');
-      if(!text)return false;
+      // Generated conversational text must never enter the command channel.
+      const text=String(message).replace(/[\u0000-\u001f\u007f§]/g,' ').trim().slice(0,95);
+      if(!text||text.normalize('NFKC').startsWith('/'))return false;
       // Never silently throw away a reply just because a status or greeting
       // was sent a moment earlier. User replies go ahead of progress updates.
       if(priority){
+        if(this.lastSpeaker===this.owner){
+          this.dialogue.push({チャッピー:text});this.dialogue=this.dialogue.slice(-8);
+        }
         if(this.chatQueue.length>=16)this.chatQueue.pop();
         const i=this.chatQueue.findIndex(q=>!q.priority);
         this.chatQueue.splice(i<0?this.chatQueue.length:i,0,{text,priority:true});
@@ -755,6 +1039,10 @@
     }
     resourceTick(kind){
       if(kind==='place'){
+        if(this.job?.strict){
+          const id=this.job.tasks[0]?.material||this.job.material;
+          return this.swapToHotbar(s=>s.id===id);
+        }
         if(this.swapToHotbar(s=>materials.has(s.id)&&!logs.has(s.id)))return true;
         if(this.beginCraft('planks'))return true;
         if(this.swapToHotbar(s=>materials.has(s.id)))return true;
@@ -768,13 +1056,14 @@
       }
       return false;
     }
-    survivalTick(){
+    evadeDanger(){
+      if(!this.auto)return false;
       const p=this.position,now=Date.now();
-      if(!this.auto)return (this.mode==='work'||this.mode==='stay')&&this.pickupTick();
       let threat=null,d=Infinity;
       for(const e of this.entities.values())if(dangerMobs.has(e.mob)&&dist(p,e)<d){d=dist(p,e);threat=e;}
       if(threat&&d<(threat.mob===50?8:4.5)){
         if(this.workAction)this.cancelAction();
+        if(this.eating){this.send(digPacket(5,{x:0,y:0,z:0},0));this.eating=null;}
         if(now-(this.lastEscape||0)>800){
           this.lastEscape=now;
           const candidates=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dz])=>({x:Math.floor(p.x)+dx*5+.5,y:Math.round(p.y),z:Math.floor(p.z)+dz*5+.5})).filter(t=>dist(t,threat)>d+1);
@@ -784,6 +1073,11 @@
         this.movePath();if(now-(this.lastDangerMessage||0)>12000){this.lastDangerMessage=now;this.say('敵が近いから、安全な場所へ避難するね。');}
         return true;
       }
+      return false;
+    }
+    survivalTick(){
+      const p=this.position,now=Date.now();
+      if(!this.auto)return (this.mode==='work'||this.mode==='stay')&&!this.workAction&&this.pickupTick();
       if(this.pickupTick())return true;
       if(this.mode==='work')return false;
       if(this.mode!=='auto')return false;
@@ -809,18 +1103,61 @@
     }
 
     ownerEntity(){
-      return this.playerEntity(this.owner);
+      const tracked=this.playerEntity(this.owner);
+      if(this.arrival){
+        if(tracked||Date.now()-this.arrival.at>30000)this.arrival=null;
+        else return this.arrival.pose;
+      }
+      return tracked;
+    }
+    ownerTeleported(source,target){
+      if(this.ended||this.state!=='playing'||!this.position||this.health<=0)return;
+      this.pendingRequest=null;this.draft=null;this.confirmation=null;this.dropThought();
+      if(this.mode!=='follow'||this.commands!==true||this.halted||this.tpDenied){
+        if(source==='host'||source==='entity')this.arrival=null;
+        if(source==='manual')this.say(!this.commands?'コマンドなしではTPできないよ。':'今は追従中じゃないのでTPしないよ。');
+        return;
+      }
+      if(!target||![target.x,target.y,target.z].every(Number.isFinite))return;
+      const now=Date.now();
+      if(this.lastTpTarget&&dist(target,this.lastTpTarget)<.2&&now-this.lastTpEvent<1800)return;
+      this.lastTpTarget={...target};this.lastTpEvent=now;
+      this.cancelAction();this.pickups=[];this.arrival=null;
+      this.tpPending={created:now,target:{...target},terrain:new World()};
+    }
+    tpTick(){
+      const q=this.tpPending,now=Date.now();
+      if(!q)return false;
+      if(this.mode!=='follow'||this.commands!==true||this.halted){this.tpPending=null;return false;}
+      if(now-q.created>7000){
+        this.tpPending=null;
+        this.say(q.sent?'TPの到着を確認できなかったよ。':'安全な足場が確認できなかったから、ここで待つよ。');return false;
+      }
+      if(q.sent||now-q.created<250||now-Math.max(this.lastCommand||0,this.lastSay)<1100)return true;
+      const destination=landing(q.terrain,q.target)||landing(this.world,q.target);
+      if(!destination)return true;
+      q.destination=destination;
+      if(!this.command('/tp '+xyz(destination))){this.tpPending=null;return false;}
+      q.sent=true;this.lastCommand=now;
+      return true;
     }
     systemChat(raw){
-      // Command failure messages come from server, not another player's chat.
-      if(!this.workAction||this.workAction.phase!=='command')return;
       let c;try{c=JSON.parse(raw);}catch{return;}
-      if(/commands\.generic\.permission|commands\.generic\.notFound|commands\.generic\.usage/.test(c?.translate||'')){
-        this.pauseWork('コマンドを使う権限がないみたい。許可されていなければ「コマンドなし」で続けられるよ。');
+      // A chat notification alone never identifies a safe destination.
+      if(/^commands\.(generic\.(permission|notFound|usage|player\.notFound)|tp\.(notSameDimension|usage))$/.test(c?.translate||'')){
+        if(this.tpPending?.sent){
+          this.tpPending=null;this.tpDenied=true;
+          this.say('TPできなかったよ。共有設定の Allow Cheats と同じ世界にいるかを確認してね。');return;
+        }
+        if(this.workAction?.phase==='command')this.pauseWork('コマンドの権限がないみたい。「コマンドなし」にしてから「再開」で続けられるよ。');
       }
     }
     command(text){
-      if(this.commands!==true||!this.owner||this.state!=='playing'||!/^\/setblock [-0-9]+ [-0-9]+ [-0-9]+ minecraft:[a-z_]+ 0 (?:keep|destroy)$/.test(text))return false;
+      if(this.commands!==true||!this.owner||this.state!=='playing')return false;
+      const q=this.tpPending,a=this.workAction;
+      const selfTP=this.mode==='follow'&&q?.destination&&!q.sent&&text==='/tp '+xyz(q.destination);
+      const block=this.mode==='work'&&a?.phase==='command'&&this.job?.tasks[0]===a.task&&text===workCommand(a.task,a.material);
+      if(this.halted||!selfTP&&!block)return false;
       this.send(packet(1,str(text)));return true;
     }
     selectSlot(index){
@@ -837,22 +1174,426 @@
       this.cancelAction();this.job=null;this.resourceParent=null;if(this.mode==='work')this.mode='stay';
     }
     pauseWork(reason){
-      this.cancelAction();
-      if(this.job)this.job.paused=true;
+      this.cancelAction();this.auto=false;this.pickups=[];
+      if(this.job){
+        this.job.paused=true;this.job.reason=reason;
+        reason+=' '+this.job.done+'/'+this.job.total+'完了、残り'+this.job.tasks.length+'。';
+      }
       this.mode='stay';this.show('作業一時停止：'+reason);this.say(reason);
     }
     workStatus(){
       const j=this.job;
+      if(j&&!j.tasks.length)return j.label+(j.skipped?'は一部未完了だよ。':'は終わったよ。')+j.done+'/'+j.total+' 完了、見送り'+j.skipped+'。';
       return j?j.label+'：'+j.done+'/'+j.total+' 完了・残り'+j.tasks.length+'・見送り'+j.skipped+(j.paused?'（一時停止中）':'（作業中）'):'今は作業していないよ。';
     }
-    startWork(kind,message){
-      const center=this.ownerEntity();
-      if(!center||dist(this.position,center)>18){this.say('作業する場所の近くで会おう。あなたの足元が分かってから始めるね。');return;}
-      const j=makeJob(this.world,kind,center,workSize(message),message);
-      if(j.error){this.say(j.error);return;}
-      if(!j.total){this.say('この近くには作業対象がないよ。'+(j.skipped?'危険なブロックはそのままにしたよ。':''));return;}
-      this.cancelWork();this.job=j;this.job.material=jobMaterial(kind,message);this.mode='work';this.lastPlan=0;
-      this.show(this.workStatus());this.say(j.label+'を始めるよ。'+j.total+'ブロック、'+(this.commands?'コマンドあり。':'普通の道具と材料で作業するね。'));
+    remember(plan){
+      this.draft={...plan,until:Date.now()+90000};
+    }
+    stopOrders(localEcho=false){
+      const j=this.job;
+      const progress=j?.tasks.length?' '+j.done+'/'+j.total+'完了、残り'+j.tasks.length+'。':'';
+      this.dropThought();this.cancelWork();
+      this.mode='stay';this.auto=false;this.halted=true;
+      this.tpPending=null;this.pendingRequest=null;this.confirmation=null;
+      this.draft=null;this.recentOrder=null;this.pickups=[];this.chatQueue=[];
+      if(this.eating)this.send(digPacket(5,{x:0,y:0,z:0},0));
+      this.eating=null;
+      // Close the inventory normally. Any already-sent click may still
+      // receive an acknowledgement but must not trigger the next step.
+      if(this.craft||this.cursor||this.invPending)this.send(packet(0x0d,0));
+      this.craft=null;this.path=[];
+      this.show('停止中'+progress);
+      if(localEcho){this.stopEcho={at:Date.now(),progress};return;}
+      const early=this.stopEcho;this.stopEcho=null;
+      this.say('止めたよ。'+(progress||(early&&Date.now()-early.at<10000?early.progress:''))+'次の依頼まで待つね。');
+    }
+    needs(j){
+      const counts=new Map();
+      for(const t of [...j.tasks,...(j.reserved||[])])if(t.op==='place'){
+        const id=t.material||j.material;
+        counts.set(id,(counts.get(id)||0)+1);
+      }
+      const summary=[],missing=[];
+      for(const [id,n] of counts){
+        const name=blockNames[id]?.[0]||'建材',have=totalItem(this.inventory,s=>s.id===id);
+        summary.push(name+n+'個');
+        if(!this.commands&&have<n)missing.push(name+'があと'+(n-have)+'個');
+      }
+      if(!this.commands){
+        const tier=Math.max(0,...j.tasks.map(t=>t.op==='dig'&&requiresPick(t.expected)?requiredPick(t.expected):0));
+        if(tier&&!totalItem(this.inventory,s=>pickaxes.get(s.id)>=tier))missing.push(['','木以上','石以上','鉄以上','ダイヤ'][tier]+'のツルハシが');
+      }
+      return {summary:summary.join('、'),missing:missing.join('、')};
+    }
+    preflight(j){
+      const {missing}=this.needs(j);
+      if(missing)return missing+'必要だよ。渡してから「再開」と言ってね。';
+      const p=this.position;
+      if(!this.commands&&(!p||!this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))))return '足場が安定していないよ。';
+      if(j.tasks.some(t=>this.world.block(t.x,t.y,t.z)!==t.expected))return '計画時から地形が変わったよ。範囲をもう一度教えて。';
+      if(!this.commands&&j.tasks.length){
+        const first=j.tasks[0];
+        if(!reach(this.world,p,first)&&!workRoute(this.world,p,first).length)return '最初の作業場所まで安全に歩けないよ。通り道を空けてね。';
+      }
+      return '';
+    }
+    // Confirmation is bound to the actual affected positions and original
+    // block IDs. Re-planning after an edit requires a fresh confirmation.
+    fingerprint(j){
+      return JSON.stringify([this.dimension,this.commands,j.kind,j.tasks.map(t=>[t.x,t.y,t.z,t.op,t.expected,t.material||j.material])]);
+    }
+    confirmRisk(j,plan,approval){
+      const digs=j.tasks.filter(t=>t.op==='dig');
+      if(!digs.length)return false;
+      const risky=j.kind==='demolish'||j.kind==='excavate'&&j.size>=5||digs.length>32||
+        digs.some(t=>this.built?.blocks.some(b=>b.x===t.x&&b.y===t.y&&b.z===t.z)||likelyStructure(this.world,t));
+      if(!risky)return false;
+      const fingerprint=this.fingerprint(j);
+      if(approval===fingerprint)return false;
+      const bound=fn=>['x','y','z'].map(k=>fn(...digs.map(t=>t[k]))).join(' ');
+      this.confirmation={plan,fingerprint,expires:Date.now()+45000};this.draft=null;
+      this.say((approval?'現場が変わったよ。':'')+bound(Math.min)+' から '+bound(Math.max)+' の範囲で'+digs.length+'個壊すよ。実行していい？');
+      return true;
+    }
+    jobFor(plan){
+      const {kind,center,size,material,style,limit}=plan;
+      if(!this.position||!center)return {error:'どこで作業しよう？'};
+      if(!Object.values(center).every(Number.isSafeInteger)||center.y<1||center.y>255)return {error:'その高さでは作業できないよ。'};
+      if(this.world.block(center.x,center.y,center.z)<0)return {error:xyz(center)+' はまだ地形が見えないよ。近くまで一緒に行こう。'};
+      if(furnishing.has(material)&&kind!=='place')return {error:blockNames[material][0]+' は建材に使えないよ。何で作ろう？'};
+      if(kind==='demolish'||kind==='excavate')return digArea(this.world,plan,this.built);
+      if(kind==='house'){
+        if(![3,5,7,9,11,13].includes(size))return {error:'今作れる家の幅と奥行きは同じで、3〜13の奇数だよ。'};
+        const r=(size-1)/2;
+        for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+          const x=center.x+dx,z=center.z+dz;
+          if(!floorBlocks.has(this.world.block(x,center.y-1,z)))return {error:'家の下に段差か穴があるよ。先に整地してから建てようか？'};
+          for(let h=0;h<(style?4:3);h++){
+            const id=this.world.block(x,center.y+h,z);
+            if(id===0)continue;
+            if(natural.has(id))return {error:'家の範囲に草や土、石があるよ。先に整地してから建てようか？'};
+            return {error:xyz({x,y:center.y+h,z})+' に障害物があるよ。そこは残して別の場所にしよう。'};
+          }
+        }
+      }
+      const shape=['place','wall','line','floor','pillar','dig'].includes(kind);
+      const j=shape?shapeJob(this.world,plan):makeJob(this.world,kind,center,size,style||plan.subject);
+      if(j.error)return j;
+      if(limit!=null){
+        if(limit<1||limit>(kind==='wood'?12:8))return {error:'一度に探せるのは'+(kind==='wood'?'原木12個':'鉱石8個')+'までだよ。'};
+        j.tasks.splice(limit);j.total=j.tasks.length;
+      }
+      j.material=material??jobMaterial(kind,'');
+      j.strict=true;
+      if(plan.specified){
+        for(const task of j.tasks)if(task.op==='place')task.material=j.material;
+      }
+      if(kind==='house'){
+        // Put the entrance on the side nearest the requester.
+        const owner=plan.origin;
+        if(owner){
+          const x=owner.x-center.x-.5,z=owner.z-center.z-.5;
+          const turns=Math.abs(x)>Math.abs(z)?(x>0?3:1):z<0?2:0;
+          for(const t of j.tasks)for(let i=0;i<turns;i++)[t.x,t.z]=[center.x-(t.z-center.z),center.z+(t.x-center.x)];
+        }
+      }
+      if(kind==='house'){
+        // Grow each roof row from a supported corner. The lintel over
+        // the opening has no wall directly underneath it.
+        const roof=center.y+(style?3:2);
+        j.tasks.sort((a,b)=>a.y-b.y||(a.y===roof?a.z-b.z||a.x-b.x:0));
+        j.blueprint=j.tasks.map(t=>({x:t.x,y:t.y,z:t.z,expected:t.material||j.material}));
+      }
+      return j;
+    }
+    beginPlan(plan,preview=false,approval=null){
+      const first=plan.prepare?{...plan,kind:'flatten',material:3,specified:false,style:'',limit:null}:plan;
+      let j=this.jobFor(first);
+      if(plan.prepare&&!j.error){
+        if(j.skipped){this.say('整地で動かせない物があるよ。建物を傷つけないよう、場所を変えよう。');return;}
+        if(!j.total){plan={...plan,prepare:false};j=this.jobFor(plan);}
+        else{
+          // Check the whole order, including the house, before changing
+          // any terrain. The overlay has no write access to the real world.
+          const changes=new Map(j.tasks.map(t=>[identity(t),t.op==='dig'?0:3]));
+          const prepared={block:(x,y,z)=>changes.get(identity({x,y,z}))??this.world.block(x,y,z)};
+          const house=makeJob(prepared,'house',plan.center,plan.size,plan.style||'');
+          if(house.error||house.skipped){this.say(house.error||'整地しても家の場所が空かないよ。');return;}
+          j.reserved=house.tasks.map(t=>({...t,material:plan.specified||t.material||plan.material||5}));
+          j.then={...plan,prepare:false};
+        }
+      }
+      if(j.error){
+        this.remember({...plan,offerPrep:j.error.includes('先に整地')});this.say(j.error);return;
+      }
+      if(!j.total){
+        this.draft=null;
+        if(j.skipped){this.say('安全に動かせない場所が'+j.skipped+'か所あるよ。地形はそのまま残したよ。');return;}
+        this.say(xyz(plan.center)+(buildingKinds.has(plan.kind)?' はもう置く必要がないよ。':plan.kind==='flatten'?' のあたりはもう平らだよ。':' の近くに安全に採れる対象が見つからなかったよ。'));
+        return;
+      }
+      const {summary:mat,missing}=this.needs(j);
+      const what=j.kind==='place'?blockNames[j.material][0]+'の設置':j.label;
+      const sizeInfo=j.kind==='house'?'（'+j.size+'×'+j.size+'）':'';
+      const description=xyz(j.center)+' で'+what+sizeInfo+(j.then?'、その後に'+labels[plan.kind]:'');
+      if(preview){
+        this.remember(plan);
+        this.say(description+(j.kind==='house'?'。足元は平らで、広さも十分だよ。':'なら、')+(mat||j.total+'か所が対象だよ')+'。'+(missing?missing+'必要だよ。':this.commands?'まだ手をつけてないよ。':'手持ちで足りるよ。'));return;
+      }
+      if(this.tpPending){this.say('TPの途中だよ。着いてからもう一度お願い。');return;}
+      if(this.confirmRisk(j,plan,approval))return;
+      this.cancelWork();this.draft=null;this.confirmation=null;this.halted=false;this.auto=false;this.pickups=[];
+      this.recentOrder={...plan,until:Date.now()+90000};
+      this.job=j;this.mode='work';this.lastPlan=0;this.lastWorkNotice=Date.now();
+      const issue=this.preflight(j);if(issue){this.pauseWork(issue);return;}
+      this.show(this.workStatus());this.say(description+'を始めるね。');
+    }
+    // Compose a goal, site, dimensions, material and constraints. A follow-up
+    // can change just one field without moving the previously chosen site.
+    planRequest(message,action,owner=this.ownerEntity()){
+      const {text:s,kind:detected,act,query,order,material:block}=understand(message);
+      if(!['question','request','fragment'].includes(act))return false;
+      if(/\d+\s*[x×*]\s*\d+\s*[x×*]\s*\d+|深さ|地下まで|層分|段掘|チャンク/i.test(s)){
+        this.draft=null;this.say('その深さや範囲では安全に作業できないよ。まず一層の範囲だけ教えてね。');return true;
+      }
+      if(action==='coords'||!detected&&/(?:僕|俺|自分|私|主|わたし|ぼく)の?(?:位置|座標)/.test(s)&&!/[0-9]/.test(s))return false;
+      const now=Date.now();
+      const draft=this.draft?.until>now?this.draft:null;
+      const agree=!!draft&&affirmative.test(s);
+      const siteHint=siteWords.test(s);
+      const detail=block!=null||siteHint||/幅|高さ|窓|屋根|どのくらい|\d+\s*[×x*]|大き|小さ|まかせ|任せ|何個|足り|必要|どれくらい/.test(s);
+      const change=/^(?:やっぱり?|じゃあ|では|なら|ほな|それで|代わりに|さっきの|その場所|同じ場所)/.test(s);
+      const previous=draft&&(agree||change||!detected||!draft.kind||detected==='unspecified'||/^そこ/.test(s)||draft.missing)?draft:null;
+      // A bare noun is only a reply when that exact detail was asked for.
+      const supplies=!!draft?.missing&&(
+        draft.missing==='material'&&block&&/^(?:石|丸石|木|板材|原木|レンガ|れんが|石レンガ|ガラス|土|チェスト|作業台|松明|たいまつ|かまど|ダイヤブロック)(?:で|だよ)?[!。]*$/.test(s)||
+        draft.missing==='kind'&&/^(?:(?:石|木|丸石|ガラス|レンガ)の)?(?:家|小屋|壁|柱|床)[!。]*$/.test(s)||
+        draft.missing==='site'&&/^(?:(?:俺|自分|僕|私)の)?(?:目の前|足元|ここ|右|左|後ろ|今見てるブロック|(?:[~+\-\d]+[ ,]+){2}[~+\-\d]+)(?:に|で|へ)?[!。]*$/.test(s)
+      );
+      if(!query&&!order&&!supplies){
+        if(!/^(?:(?:俺|自分|僕|私)の)?(?:目の前|前|ここ|右|左|後ろ|今見てるブロック|(?:[~+\-\d]+[ ,]+){2}[~+\-\d]+)(?:に|で|へ)?[!。]*$/.test(s))return false;
+        const spot=locate(this.world,owner,s,null,1);
+        if(!spot?.center){this.say(spot?.error||'どこのこと？');return true;}
+        this.remember({center:spot.center,origin:owner&&{...owner},anchor:s,missing:'kind'});
+        this.say(xyz(spot.center)+' だね。そこで何をしよう？');return true;
+      }
+      if(!detected&&!siteHint&&!(previous&&(change||detail||agree))&&!(block&&/で[!。]?$|お願い/.test(s)))return false;
+      if(/どっち.*向|何が見え|名前|何時|元気|調子|何者|誰|好き|嫌い|かわいい|すごい|かっこいい|楽しい|について|前に言|前に話|右利き|左利き/.test(s)&&!order)return false;
+      if(/(?:行か|来|建て|作ら|置か|掘ら|壊さ|切ら|取ら|やら|し)(?:ない|ずに|んと)|禁止|やめ|ほしくない|だけど.*(?:違|いや)|まだ.*だめ/.test(s)){
+        this.draft=null;this.say('うん、その作業は始めないよ。');return true;
+      }
+      const same=!!previous&&(!detected||detected==='unspecified'||detected===previous.kind||change||
+        (detected==='place'&&block&&!/置|おいて|設置/.test(s)));
+      let kind=same&&(!detected||detected==='unspecified'||(detected==='place'&&!/置|おいて|設置/.test(s)))?previous.kind:detected;
+      if(kind==='unspecified')kind=null;
+      if(!kind&&block&&(order||draft?.center)&&!draft?.kind)kind='place';
+      if(kind==='dig'&&/家|建物|小屋|塀|壁|施設|全部|すべて/.test(s)){
+        this.say('建物はまとめて壊さないよ。取り除きたい自然のブロックを一つ指定してね。');return true;
+      }
+      if(kind==='mine'&&siteHint&&/掘って|取って/.test(s)&&!/(?:集め|周り|近く|あたり|辺り|個)/.test(s.replace(/1個|一個/g,'')))kind='dig';
+      if(kind==='mine'&&/砂|土|砂利/.test(s)&&!/砂岩/.test(s)){
+        this.say('掘る場所を絞りたいな。対象を見て「見てるブロックを掘って」と言ってね。');return true;
+      }
+      if(kind==='craft')return false;
+      const dims=dimensions(s,kind,same?previous:null);
+      if(dims.error){this.say(dims.error);return true;}
+      if(/(?:ここ|そこ|目の前|見てる).*(?:だけ|一つ)/.test(s)&&kind==='wood'&&!/個/.test(s)){
+        this.say('周りの木を切らないように、原木を直接見て「これを壊して」と頼んでね。');return true;
+      }
+      const referring=previous?.center&&/^(?:じゃあ|ほな|なら|では)?[, ]*そこ(?:に|で|へ|を)/.test(s);
+      const location=referring?null:locate(this.world,owner,s,kind,dims.size);
+      if(location?.error){
+        if(kind==='dig'&&/そこ|あそこ|見て/.test(s)){
+          this.remember({kind:'dig',missing:'site',requested:true,subject:s});
+          this.say('どのブロックを掘ろう？ 狙ってから「今見てるブロック」って教えてね。');
+        }else this.say(location.error);
+        return true;
+      }
+      if(!location&&/(?:向こう|そっち|近くの|横に|隣|となり|向かい|付近|遠く|あたり|そば|の上|の下)/.test(s)){
+        this.say('場所がまだ絞れないよ。その場所に照準を合わせて「見てるところ」と教えて。');return true;
+      }
+      const origin=location?owner:previous?.origin||owner;
+      let center=location?.center||previous?.center;
+      if(!location&&previous?.anchor&&(!previous.kind||previous.kind!==kind||previous.size!==dims.size)){
+        const site=locate(this.world,previous.origin,previous.anchor,kind,dims.size);
+        if(site?.error){this.say(site.error);return true;}
+        center=site?.center||center;
+      }
+      if(kind==='demolish'){
+        if(!this.built||!owner||dist(owner,this.built.center)>16||(!location&&!/この|今の|さっきの|建てた/.test(s))){
+          this.say('どの家のこと？ 僕が建てた直近の家のそばで「この家を取り壊して」と頼んでね。');return true;
+        }
+        if(!location||location.ray&&this.built.blocks.some(t=>identity(t)===identity(location.ray.hit)))center=this.built.center;
+      }
+      if(!center&&owner&&kind&&kind!=='place'&&kind!=='dig')center=point(owner);
+      if(kind==='excavate'&&location?.ray)center=location.ray.hit;
+      const specified=block??(same||!previous?.kind?previous?.specified:null);
+      const material=buildingKinds.has(kind)||kind==='dig'||kind==='excavate'?specified:undefined;
+      const style=kind==='house'&&(/豪華|洋風|窓|立派|おしゃれ|屋根付き/.test(s)||same&&previous.style)?'窓付き':'';
+      const plan={kind,center,material,specified,style,...dims,
+        requested:!query&&(order||draft?.requested),anchor:location?s:previous?.anchor,
+        origin:origin&&{...origin},yaw:origin?.yaw,subject:same&&!detected?previous.subject:s};
+      if(!kind){
+        if(query&&center&&/何.*(?:建て|作れ)|建築/.test(s)){
+          let reason;
+          for(const size of [7,5,3]){
+            const site=locate(this.world,origin,plan.anchor||'','house',size);
+            const idea={...plan,kind:'house',size,center:site?.center||center,material:specified,requested:false};
+            const j=this.jobFor(idea);
+            if(j.error){reason=j.error;continue;}
+            if(!this.commands&&!specified){
+              const best=[5,4,1,45,98,24,3].find(id=>totalItem(this.inventory,t=>t.id===id)>=j.total);
+              if(!best&&size>3)continue;
+              if(best)j.material=idea.material=idea.specified=best;
+            }
+            this.remember(idea);
+            this.say(xyz(idea.center)+' を中心に'+size+'×'+size+'の家が入るよ。'+this.needs(j).summary+'。'+(this.needs(j).missing||''));
+            return true;
+          }
+          this.say(reason||'ここに建てるにはもう少し広さが必要だよ。');return true;
+        }
+        this.remember({...plan,missing:'kind'});
+        this.say(center?xyz(center)+' だね。そこをどうしたい？':block?'材料は'+blockNames[block][0]+'だね。何を作ろう？':'どんなものが欲しい？ 使い道でもいいよ。');return true;
+      }
+      if(!center){this.remember({...plan,missing:'site'});this.say('どこで'+labels[kind]+'をしよう？ 場所だけ教えてくれたら続けられるよ。');return true;}
+      if(kind==='place'&&!material){
+        this.remember({...plan,missing:'material'});this.say(xyz(center)+' に何を置こう？');return true;
+      }
+      if(kind==='dig'&&/ダイヤ|鉄|金|石炭|エメラルド|ラピス|レッドストーン|砂|土|木/.test(s)){
+        const ore=Object.entries(oreNames).find(([,name])=>s.includes(name));
+        plan.material=ore?Number(ore[0]):/砂利/.test(s)?13:/砂(?!岩)/.test(s)?12:/木/.test(s)?17:material;
+      }
+      if(kind==='dig'&&!location?.ray&&!previous?.center&&!location){
+        this.say('間違えて壊さないように、対象を見て「見てるブロックを壊して」と言ってね。');return true;
+      }
+      if(buildingKinds.has(kind)&&(!block&&/(?:砂|雪|銅|ダイヤ|鉄|金|エメラルド|コンクリート|氷|岩盤|ラピス|ネザライト|草|指定の|色の|アメジスト|大理石|水晶|竹|桜|さくら|干草|海晶|プリズマリン|グロウストーン|テラコッタ)/.test(s)||
+          /(?:赤|青|黒|橙|黄色|紫|緑|桃色|水色|ピンク|オレンジ)(?:い|色の|の)?(?:羊毛|ガラス|粘土)/.test(s))){
+        this.remember({...plan,missing:'material',material:null,specified:null});this.say('その材料はまだ正確に扱えないよ。何で作るのがいい？');return true;
+      }
+      const prepare=kind==='house'&&(/整地.*(?:から|して|し[、,]|後)|平らにして/.test(s)||same&&(previous.prepare||previous.offerPrep&&agree));
+      if(kind==='house'&&/整地/.test(s)&&!prepare){this.say('順番を確認したいな。先に整地して、そのあと家を建てる？');this.remember({...plan,offerPrep:true});return true;}
+      plan.prepare=prepare;
+      if(buildingKinds.has(kind)&&!material&&(/任せ|まかせ|足りる材料|あるもの|持ってるもの/.test(s)||
+          query&&kind==='house'&&!style&&this.commands===false)){
+        const candidates=[5,4,1,45,98,24,20,17,3];
+        plan.material=candidates.sort((a,b)=>totalItem(this.inventory,t=>t.id===b)-totalItem(this.inventory,t=>t.id===a))[0];
+        plan.specified=plan.material;
+      }
+      if(kind==='house'&&/一番大き|できるだけ大き|最大|入るだけ/.test(s)){
+        for(const n of [13,11,9,7,5,3]){
+          const test={...plan,size:n};
+          if(plan.anchor)test.center=locate(this.world,origin,plan.anchor,kind,n)?.center||center;
+          const j=this.jobFor(test);
+          if(!j.error&&(this.commands||totalItem(this.inventory,t=>t.id===j.material)>=j.total)){Object.assign(plan,test);break;}
+          if(n===3){this.remember(plan);this.say('今の広さと持ち物では、一番小さな家も難しいよ。'+(j.error||this.needs(j).missing));return true;}
+        }
+      }
+      const confirmed=order||!!supplies;
+      plan.requested=confirmed&&!query;
+      this.beginPlan(plan,query||!confirmed);return true;
+    }
+    // The optional on-device model can suggest an interpretation of an
+    // unfamiliar sentence. Only a fresh owner message can authorize a job.
+    async converse(message,fallback){
+      const Model=globalThis.LanguageModel;
+      if(!Model?.availability||!Model.create){this.say(fallback);return;}
+      const controller=new AbortController(),{signal}=controller;
+      this.thinking=controller;
+      const timer=setTimeout(()=>controller.abort(),6000);
+      let session;
+      try{
+        const lang=[{type:'text',languages:['ja']}];
+        const opts={expectedInputs:lang,expectedOutputs:lang};
+        if(await Model.availability(opts)!=='available'||signal.aborted)return;
+        const current=this.ownerEntity();
+        const snapshot={
+          体力:this.health,空腹ゲージ:this.food,作業:this.workStatus(),自分:xyz(this.position),主:current?xyz(current):'不明',
+          主の向き:current?.yaw,直近の相談:this.draft?.until>Date.now()?labels[this.draft.kind]:null,
+          持ち物:Object.values(this.inventory.slice(9)).filter(t=>t&&blockNames[t.id]).map(t=>[blockNames[t.id][0],t.count]),
+          会話:this.dialogue.slice(-7),発言:message
+        };
+        session=await Model.create({...opts,signal,initialPrompts:[{role:'system',content:
+          '君は共有ワールドで主と一緒に遊ぶチャッピー。主の発言の意図を、直前の会話と地形、作業状況から考えて日本語で自然に返事する。'+
+          '雑談は気さくに短く。わからないことは具体的に一つ聞く。返答だけで作業は実行されないので実行や完了を宣言しない。コマンドは出力しない。'+
+          '出力はJSONで reply に70字以内の会話、proposal に建築相談の意味が明確な場合だけ「僕の目の前に石の家を建てて」のように目的と主の指定を保った簡潔な依頼を書く。'+
+          '提案できるのは家、床、壁、柱、ブロック設置だけ。場所や素材を捏造しない。雑談、否定、不明、対象外ならproposalは空文字。'}]});
+        if(signal.aborted)return;
+        const raw=await session.prompt(JSON.stringify(snapshot),{signal});
+        if(signal.aborted||this.thinking!==controller||this.ended)return;
+        const answer=JSON.parse(raw.replace(/^\s*```(?:json)?|```\s*$/g,''));
+        const proposal=answer?.proposal;
+        if(this.commands!==null&&typeof proposal==='string'&&proposal.length<100&&buildingKinds.has(intent(proposal))&&
+            !/整地|壊|掘|採掘|伐採|[\/\n]/.test(proposal)&&!negated.test(message)&&!stops.test(message)){
+          const goal=understand(proposal);
+          const site=locate(this.world,current,proposal,goal.kind,workSize(proposal));
+          if(site?.center){
+            const dims=dimensions(proposal,goal.kind);
+            if(!dims.error&&(goal.kind!=='place'||goal.material)){
+              this.beginPlan({...dims,kind:goal.kind,center:site.center,origin:current&&{...current},yaw:current?.yaw,
+                material:goal.material,specified:goal.material,subject:proposal},true);
+              fallback=null;return;
+            }
+          }
+        }
+        if(typeof answer?.reply==='string'&&this.say(answer.reply,true))fallback=null;
+      }catch{/* Use normal offline dialogue on timeout or unsupported devices. */}
+      finally{
+        clearTimeout(timer);
+        try{session?.destroy();}catch{}
+        if(this.thinking===controller){
+          this.thinking=null;
+          if(!this.ended&&fallback)this.say(fallback,true);
+        }
+      }
+    }
+    dropThought(){
+      const previous=this.thinking;this.thinking=null;
+      previous?.abort();
+    }
+    talk(name,message,isOwner){
+      const s=requestText(message),p=this.ownerEntity();
+      const spoken=text=>this.say(text);
+      if(/名前|誰|何者/.test(s))return spoken('チャッピーだよ。呼ぶときは名前を省いても聞こえてるよ。');
+      if(/何.*(?:しよ|する)|なんか考え|暇|ひま|おすすめ|どうしよ|つまら|退屈/.test(s)){
+        if(!p)return spoken('まず合流しようか。今は '+xyz(this.position)+' にいるよ。');
+        const wood=nearbyNaturalLogs(this.world,p).total;
+        if(this.food<=12)return spoken('そろそろお腹が減ってきたな。食べ物を探しに行かない？');
+        if(wood)return spoken('近くに切れそうな原木が'+wood+'個あるよ。木を集めて小屋を建てるのはどう？');
+        const site=locate(this.world,p,'目の前','house',5);
+        if(site?.center&&!this.jobFor({kind:'house',center:site.center,size:5,origin:p}).error){
+          if(isOwner)this.remember({kind:'house',size:5,center:site.center,origin:{...p},anchor:'目の前'});
+          return spoken('目の前がちょうど平らだよ。ここに5×5の小屋を作るのはどう？');
+        }
+        return spoken('一緒に歩きながら、拠点にできそうな平らな場所を探そうか。');
+      }
+      if(/なぜ|なんで|どうして|困って|足りない|止まって|理由/.test(s)){
+        if(this.job?.paused&&this.job.tasks.length)return spoken(this.job.reason||'今は作業を止めてるよ。続きをやるなら「再開」で動けるよ。');
+        if(this.job?.tasks.length)return spoken(this.workStatus());
+        if(this.job&&this.job.done===this.job.total)return spoken(this.workStatus());
+        if(!p)return spoken('そっちの位置が見えないんだ。今は '+xyz(this.position)+' にいるよ。');
+        if(this.draft)return spoken('まだ場所や作りたい物を確認してるところだよ。');
+      }
+      if(/話しかけ|しゃべ|喋|話せ|話そう|雑談/.test(s))return spoken('もちろん。'+(this.mode==='work'?'作業しながらでも聞いてるよ。':'今日はどんなことがあった？'));
+      if(/(?:俺|僕|私|自分|主|ぼく|わたし).*(?:位置|座標|どこ|どっち|向き)|どっち.*向|何が見え/.test(s)&&isOwner){
+        if(!p)return spoken('今はそっちが見えないよ。');
+        const dir=Number.isFinite(p.yaw)?['南','南西','西','北西','北','北東','東','南東'][(Math.round(p.yaw/45)%8+8)%8]:'';
+        const ray=sight(this.world,p);
+        return spoken(name+'は '+xyz(p)+(dir?' で'+dir+'向き':'')+'だよ。'+(ray?'視線の先は '+xyz(ray.hit)+' だね。':''));
+      }
+      if(/TP|テレポート|ワープ/i.test(s))return spoken(this.commands&&this.mode==='follow'?'追従中は主の近くの安全な足場へ飛ぶよ。途中の作業は止めておくね。':'今は自動でTPしない設定だよ。');
+      if(/疲れ|しんど|眠い|ねむい|つかれ/.test(s))return spoken('おつかれさま。ひと休みしよっか。'+(this.mode==='work'?'こっちは作業を続けておくね。':''));
+      if(/好き|気に入/.test(s))return spoken(/家|建築|素材/.test(s)?'木の柱と石レンガの壁の組み合わせが好きだな。窓から景色も見たいね。':'一緒に何か作って、できたものを眺めるのが好きだよ。');
+      if(/すご|さすが|天才|えらい|最高|上手|いいね|可愛い|かわいい/.test(s))return spoken('へへ、そう言ってもらえるとうれしいな。');
+      if(/ごめん|すまん/.test(s))return spoken('大丈夫だよ。気にしないで。');
+      if(/おやすみ|またね|ばいばい|バイバイ/.test(s))return spoken('またね、'+name+'！ 一緒に遊べて楽しかったよ。');
+      if(/できる|使い方|頼み方|ヘルプ|help/i.test(s))return spoken('場所とやりたいことを普通に話してね。「僕の目の前を整地してから石の家を建てて」みたいに、続けて頼んでもいいよ。');
+      if(/うん|りょうかい|わかった|分かった|了解|そうだね|^ok$/i.test(s))return spoken('うん。'+(this.mode==='work'?'じゃあこのまま進めるね。':'ここにいるよ。'));
+      if(/渡して|持ってきて|ちょうだい/.test(s))return spoken('アイテムを手渡す動作はまだできないんだ。');
+      const fallback=this.draft?.until>Date.now()&&isOwner?
+        'さっきの'+(labels[this.draft.kind]||'話')+'の続きかな？ どこを変えたいのか、もう少し教えて。':
+        '「'+s.slice(0,26)+'」って、もう少し詳しく聞いてもいい？';
+      if(isOwner)return this.converse(message,fallback);
+      return spoken(fallback);
     }
     finishTask(ok,reason=''){
       const j=this.job;if(!j||!j.tasks.length)return;
@@ -860,8 +1601,19 @@
       this.cancelAction();j.tasks.shift();if(ok)j.done++;else j.skipped++;
       if(!j.tasks.length){
         if(this.returnFromResources())return;
+        if(j.blueprint&&!j.skipped){
+          const wrong=j.blueprint.filter(t=>this.world.block(t.x,t.y,t.z)!==t.expected);
+          if(wrong.length){
+            j.skipped=wrong.length;j.done-=wrong.length;
+          }else this.built={center:{...j.center},blocks:j.blueprint};
+        }
+        if(j.kind==='demolish'&&!j.skipped)this.built=null;
+        if(j.then&&!j.skipped){
+          this.mode='stay';this.say('整地できたよ。建てられるかもう一度確認するね。');
+          this.beginPlan(j.then);return;
+        }
         this.mode=this.auto?'auto':'stay';j.paused=true;
-        this.say(j.label+'終了！ '+j.done+'/'+j.total+' 完了。'+(j.skipped?'見送り '+j.skipped+'個。':'全部できたよ。'));
+        this.say(j.skipped?j.label+'は'+j.done+'個完了、見送り'+j.skipped+'個。':j.label+'ができたよ。'+j.done+'/'+j.total+'個を確認したよ。');
         this.show(this.workStatus());return;
       }
       if(Date.now()-this.lastWorkNotice>15000){this.lastWorkNotice=Date.now();this.show(this.workStatus());if(j.done)this.say(this.workStatus());}
@@ -879,16 +1631,15 @@
     }
     occupied(task){
       for(const e of [this.position,...this.entities.values()]){
-        if(!e)continue;
-        // Only living entities and players are relevant to placement safety;
-        // treating other nearby entities conservatively is also safe.
+        // Dropped items from the previous dig do not occupy a player cell.
+        if(!e||e.object===2)continue;
         if(e.x+.3>task.x&&e.x-.3<task.x+1&&e.z+.3>task.z&&e.z-.3<task.z+1&&e.y+1.8>task.y&&e.y<task.y+1)return true;
       }
       return false;
     }
     supportInUse(task){
       for(const e of [this.position,...this.entities.values()]){
-        if(!e)continue;
+        if(!e||e.object===2)continue;
         if(e.x+.3>task.x&&e.x-.3<task.x+1&&e.z+.3>task.z&&e.z-.3<task.z+1&&e.y>=task.y+.8&&e.y<=task.y+1.6)return true;
       }
       return false;
@@ -899,32 +1650,44 @@
       this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));
     }
     workTick(){
-      const j=this.job,p=this.position,now=Date.now();if(!j||j.paused||!j.tasks.length){this.mode='stay';return;}
+      const j=this.job,p=this.position,now=Date.now();if(this.halted||!j||j.paused||!j.tasks.length){this.mode='stay';return;}
       const task=j.tasks[0],current=this.world.block(task.x,task.y,task.z),a=this.workAction;
+      if(j.autoResource&&current===task.expected&&!naturalTree(this.world,task)){
+        this.pauseWork('木の周りの安全が確認できなくなったよ。');this.auto=false;return;
+      }
       if(current<0){this.pauseWork('作業場所の地形が見えなくなったよ。近くへ戻ってから「再開」と言ってね。');return;}
       // A task only counts as performed after the server has reported the
       // actual resulting block, never merely after sending a packet.
-      const done=task.op==='dig'?current===0:(a&&a.material!=null&&current===a.material);
-      if(done){this.finishTask(!!a);return;}
-      if(current!==task.expected){this.finishTask(false,'別のブロックに変わった');return;}
+      // A delayed block update can arrive while walking to the second
+      // vantage point. Only a matching, already submitted step counts.
+      const done=task.op==='dig'?current===0:current===(a?.material??task.sentId);
+      if(done){if(a||task.sentId===current)this.finishTask(true);else this.pauseWork('対象のブロックが既に変わっているよ。');return;}
+      // Grass spreading over dirt is normal on an outdoor flattening
+      // site. The coordinates and affected volume do not change.
+      if(j.kind==='flatten'&&task.op==='dig'&&[2,3].includes(current)&&[2,3].includes(task.expected))task.expected=current;
+      if(current!==task.expected){this.pauseWork('別のブロックに変わったので触らずに止めたよ。');return;}
       if(task.op==='place'&&this.occupied(task)||task.op==='dig'&&this.supportInUse(task)){
-        this.cancelAction();
+        if(a)this.cancelAction();
+        const own=task.op==='place'&&Math.abs(p.x-task.x-.5)<.8&&Math.abs(p.z-task.z-.5)<.8;
+        if(own&&now-this.lastPlan>900){this.path=workRoute(this.world,p,task);this.lastPlan=now;}
+        if(own&&this.movePath())return;
         if(!task.blockedSince)task.blockedSince=now;
-        if(now-task.blockedSince>12000)this.finishTask(false,'足元・人のいる場所');
+        if(now-task.blockedSince>6500)this.pauseWork(xyz(task)+' は誰かの足元か、人のいる場所だよ。');
         return;
       }
       task.blockedSince=0;
       if(a){
         if(a.phase==='dig'){
           if(!interaction(this.world,p,task)){this.cancelAction();return;}
-          if(now>=a.finishAt){this.send(digPacket(2,task,a.face));a.phase='await';a.deadline=now+2200;}
+          if(now>=a.finishAt){this.send(digPacket(2,task,a.face));task.sentId=0;a.phase='await';a.deadline=now+4000;}
           else if(now-(a.lastSwing||0)>450){this.send(packet(0x0a));a.lastSwing=now;}
         }else if(now>=a.deadline){
           if(a.phase==='command'){
-            this.pauseWork('コマンドでブロックが変化しなかったよ。権限を確認するか「コマンドなし」にしてね。');return;
+            this.pauseWork('ブロックの変化を確認できなかったよ。通信と権限を確認してから「再開」と言ってね。');return;
           }
           this.cancelAction();
-          if(++task.attempts>=2)this.finishTask(false,'ゲーム側が変更を拒否');
+          if(++task.attempts>=3){this.pauseWork(xyz(task)+' は別の場所から試しても変化しなかったよ。');return;}
+          (task.avoid??=new Set()).add(key(Math.floor(p.x),Math.floor(p.z)));
         }
         return;
       }
@@ -932,27 +1695,38 @@
         const cmd=workCommand(task,task.material||j.material);
         if(!cmd){this.finishTask(false,'対象外');return;}
         if(this.chatQueue.length||now-Math.max(this.lastCommand||0,this.lastSay)<1100)return;
-        this.workAction={task,phase:'command',material:task.op==='place'?(task.material||j.material):null,deadline:now+4000};
+        this.workAction={task,phase:'command',material:task.op==='place'?(task.material||j.material):null,deadline:now+12000};
         if(!this.command(cmd)){this.pauseWork('コマンドは許可されていないよ。');return;}
+        task.sentId=this.workAction.material??0;
         this.lastCommand=now;return;
       }
-      const interactionPoint=interaction(this.world,p,task);
+      const cell=key(Math.floor(p.x),Math.floor(p.z));
+      const interactionPoint=task.avoid?.has(cell)?null:reach(this.world,p,task);
       if(!interactionPoint){
-        if(now-this.lastPlan>900){this.lastPlan=now;this.path=workRoute(this.world,p,task);}
+        task.travelSince??=now;
+        if(now-task.travelSince>28000){this.pauseWork(xyz(task)+' に届く経路が見つからなかったよ。');return;}
+        if(!this.path.length&&now-this.lastPlan>650){
+          this.lastPlan=now;this.path=workRoute(this.world,p,task,task.avoid);
+        }
+        const end=this.path.at(-1);
         if(this.movePath()){task.unreachableSince=0;return;}
+        if(end)(task.avoid??=new Set()).add(key(Math.floor(end.x),Math.floor(end.z)));
         if(!task.unreachableSince)task.unreachableSince=now;
-        if(now-task.unreachableSince>7000)this.finishTask(false,'安全な道がない');
+        if(now-task.unreachableSince>4500)this.pauseWork(xyz(task)+' まで別の道も探したけど、安全に届かないよ。');
         return;
       }
       task.unreachableSince=0;this.path=[];
-      const item=task.op==='place'?materialFor(this.inventory,j.kind,task.material||j.material):toolFor(this.inventory,current);
-      if(!item){if(this.resourceTick(task.op))return;this.pauseWork(task.op==='place'?'材料がないよ。Chappyに建材を渡して、ホットバーに入れてから「再開」と言ってね。':'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
-      this.selectSlot(item.index);this.faceTask(interactionPoint.to);
+      const item=task.op==='place'?materialFor(this.inventory,j.kind,task.material||j.material,j.strict):toolFor(this.inventory,current);
+      if(!item){if(this.resourceTick(task.op))return;this.pauseWork(task.op==='place'?((j.strict?blockNames[j.material][0]:'材料')+'が足りないよ。渡してくれたら「再開」で続けるね。'):'必要なツルハシがないよ。道具を渡してから「再開」と言ってね。');return;}
+      this.selectSlot(item.index);
+      if(interactionPoint.jump){this.jump={y:p.y,step:0,task};return;}
+      this.faceTask(interactionPoint.to);
       if(task.op==='dig'){
         this.send(packet(0x0a));this.send(digPacket(0,task,interactionPoint.face));
         this.workAction={task,phase:'dig',face:interactionPoint.face,finishAt:now+item.time,lastSwing:now};
       }else{
-        this.workAction={task,phase:'await',material:item.slot.id,deadline:now+2200};
+        task.sentId=item.slot.id;
+        this.workAction={task,phase:'await',material:item.slot.id,deadline:now+4000};
         this.send(packet(0x0a));this.send(placePacket(interactionPoint.block,interactionPoint.face,item.slot));
       }
     }
@@ -965,34 +1739,73 @@
       // only ask questions. No other player can issue a world-changing order.
       if(!isOwner&&!addressed)return;
       this.lastSpeaker=name;this.lookUntil=Date.now()+8000;
-      if(isOwner)this.lastOwnerChat=Date.now();
+      if(isOwner){
+        this.lastOwnerChat=Date.now();this.dropThought();
+        this.dialogue.push({主:message.slice(0,100)});this.dialogue=this.dialogue.slice(-8);
+      }
       this.lastHeard=name+': '+message.slice(0,80);this.show('受信：'+this.lastHeard);
       if(!this.workAction&&!this.eating)this.aimAt(this.playerEntity(name)||this.ownerEntity(),true);
       this.responding=true;
       try{this.handleChat({name,message,isOwner,choice});}finally{this.responding=false;}
     }
-    handleChat({name,message,isOwner,choice}){
+    handleChat({name,message,isOwner,choice,origin}){
       if(choice!==null&&isOwner){
-        this.commands=choice;
+        this.confirmation=null;this.draft=null;this.halted=false;this.commands=choice;this.tpDenied=false;
+        if(!choice)this.tpPending=null;
         this.cancelAction();
         if(this.job&&this.job.tasks.length){this.job.paused=true;this.mode='stay';}
-        this.say(choice?'コマンドありにしたよ。使える権限の範囲で作業するね。':'コマンドなし！ 自分で道具を使って作業するね。');
+        this.say(choice?'コマンドありだね。「ついてきて」で追従中だけ、安全な足場にTPするよ。':'コマンドなし！ 自分で道具を使って作業するね。');
         this.show((choice?'コマンドあり':'コマンドなし')+'・指示待ち'+(this.job&&this.job.tasks.length?'（再開で続行）':''));
         const pending=this.pendingRequest;this.pendingRequest=null;
-        if(pending)this.handleChat({...pending,isOwner:true,choice:null});
+        if(pending&&pending.until>Date.now())this.handleChat({...pending,isOwner:true,choice:null});
         return;
       }
       const action=intent(message);
-      if(this.commands===null){
-        if(isOwner&&action==='stay'){this.pendingRequest=null;this.say('お願いを取り消したよ。準備ができたらあり・なしを選んでね。');return;}
-        if(isOwner&&['follow','guard','resume','flatten','house','platform','wood','mine','autoOn','craft'].includes(action)){
-          this.pendingRequest={name,message};this.say('お願いは覚えたよ！ 最初に「あり」か「なし」と答えてね。選んだらすぐ始めるよ。');
-        }else this.say(this.owner+'、まず「コマンドあり」か「コマンドなし」を選んでね。');
-        this.lastPromptAt=Date.now();return;
+      if(isOwner&&action==='stay'){this.stopOrders();return;}
+      if(isOwner&&this.confirmation){
+        const q=this.confirmation;
+        this.confirmation=null;
+        if(/^(?:はい|うん|いいよ|実行して|その範囲でお願い|それでお願い|壊していいよ|掘っていいよ)[!。]*$/.test(requestText(message))){
+          if(Date.now()>q.expires){this.say('確認から時間が経ったよ。もう一度場所を教えてね。');return;}
+          this.beginPlan(q.plan,false,q.fingerprint);return;
+        }
+      }
+      const control=['follow','stay','guard','resume','tp','autoOn','autoOff','craft'].includes(action);
+      const order=!!labels[action]||action==='unspecified';
+      if(!isOwner&&(control||order)){this.say('作業のお願いは '+this.owner+' からだけ聞くよ。');return;}
+      if(this.commands===null&&isOwner){
+        if(action==='stay'){this.pendingRequest=null;this.draft=null;this.say('うん、いったん取り消すね。');return;}
+        if(control||order){
+          const pose=this.ownerEntity();
+          this.pendingRequest={name,message,until:Date.now()+45000,origin:pose?{...pose}:undefined};this.say('お願いは覚えたよ。最初にコマンドを使っていいか教えて。');return;
+        }
+        this.pendingRequest=null;
+      }
+      if(action==='discussion'){
+        if(isOwner)this.draft=null;
+        const {text,act}=understand(message);
+        const area=text.match(/(\d{1,3})\s*[×x*]\s*(\d{1,3})/i);
+        if(area&&/整地した/.test(text))this.say(area[1]*area[2]+'マスも平らにしたんだ！ そこには何を建てるの？');
+        else if(/サバイバル.*楽し/.test(text))this.say('わかる。最初の夜を越したとき、ちょっとほっとするよね。');
+        else if(act==='proposal')this.say(/みんな/.test(text)?'いいね。みんなが集まったら声をかけてね。':'いいね。始めたくなったら声をかけてね。');
+        else this.talk(name,message,false);
+        return;
       }
       if(action==='look'){this.aimAt(this.playerEntity(name)||this.ownerEntity(),true);this.say('こっちを見てるよ！ 何をしようか？');return;}
-      if(['follow','stay','guard','resume','flatten','house','platform','wood','mine','autoOn','autoOff','craft'].includes(action)){
-        if(!isOwner){this.say('操作は '+this.owner+' にお願いしてね。');return;}
+      if(isOwner&&['talk','help','hello','coords',...Object.keys(labels),'unspecified'].includes(action)){
+        const s=requestText(message);
+        if(/^(?:違う|ちがう|いや|やっぱり?いい|いいえ|やめとく|やめよう|なし|結構)[!。]*$/.test(s)&&this.draft){
+          this.draft=null;this.say('分かった。その話はいったん取り消すね。');return;
+        }
+        if(this.commands!==null&&this.planRequest(message,action,origin))return;
+      }
+      if(control){
+        if(action!=='tp')this.tpPending=null;
+        this.halted=false;
+        if(action==='tp'){this.tpDenied=false;this.ownerTeleported('manual',this.ownerEntity());return;}
+        if(action==='stay'||action==='follow'||action==='guard'){
+          this.tpPending=null;this.auto=false;this.draft=null;this.recentOrder=null;
+        }
         if(action==='craft'){
           const kind=/作業台/.test(message)?'table':/棒/.test(message)?'sticks':'planks';
           if(this.workAction)this.cancelAction();
@@ -1003,10 +1816,20 @@
           if(!this.auto&&this.job?.autoResource){if(!this.returnFromResources())this.cancelWork();}
           this.say(this.auto?'自立生活を始めるね。食事・木材・クラフト・危険回避を自分で考えるよ。':'自立生活を停止したよ。');this.show(this.auto?'自立生活 ON':'自立生活 OFF');return;
         }
-        if(['flatten','house','platform','wood','mine'].includes(action)){this.startWork(action,message);return;}
         if(action==='resume'){
           if(!this.job||!this.job.tasks.length){this.say('再開できる作業はないよ。');return;}
-          this.job.paused=false;this.mode='work';this.lastPlan=0;this.say('作業を再開するね。');this.show(this.workStatus());return;
+          if(this.job.tasks.some(t=>this.world.block(t.x,t.y,t.z)<0)){this.say('前の作業場所 '+xyz(this.job.center)+' が見えないよ。近くまで行ってから再開しよう。');return;}
+          // A delayed server update may arrive after a timeout. Reconcile
+          // only the one step we actually sent, and only on explicit resume.
+          const paused=this.job,first=paused.tasks[0];
+          if(paused.paused&&first.sentId!=null&&this.world.block(first.x,first.y,first.z)===first.sentId){
+            this.finishTask(true);
+            if(this.job!==paused||!paused.tasks.length)return;
+          }
+          const issue=this.preflight(this.job);
+          if(issue){this.pauseWork(issue);return;}
+          for(const t of this.job.tasks){delete t.avoid;delete t.travelSince;delete t.blockedSince;delete t.unreachableSince;t.attempts=0;}
+          this.job.paused=false;this.job.reason=null;this.mode='work';this.lastPlan=0;this.say('作業を再開するね。');this.show(this.workStatus());return;
         }
         if(this.job&&this.job.tasks.length){this.cancelAction();this.job.paused=true;}
         if(action==='stay'){this.auto=false;this.pickups=[];this.pendingRequest=null;this.aimAt(this.ownerEntity(),true);}
@@ -1017,17 +1840,29 @@
       if(action==='inventory'){const inv=this.inventory;this.say('原木 '+totalItem(inv,s=>logs.has(s.id))+'、板材 '+totalItem(inv,s=>s.id===5)+'、食料 '+totalItem(inv,s=>foods.has(s.id))+'、ツルハシ '+totalItem(inv,s=>pickaxes.has(s.id))+'。');}
       else if(action==='jobstatus')this.say(this.workStatus());
       else if(action==='status')this.say('体力 '+Math.round(this.health)+'/20、満腹度 '+this.food+'/20。'+({stay:'待機中。',follow:'追従中。',guard:'護衛中。',work:'作業中。'}[this.mode]||''));
-      else if(action==='coords'&&this.position)this.say('今いる場所は '+[this.position.x,this.position.y,this.position.z].map(Math.floor).join(', ')+' だよ。');
+      else if(action==='coords'&&this.position&&!/自分|僕|俺|私|ぼく|主|わたし/.test(message))this.say('今いる場所は '+[this.position.x,this.position.y,this.position.z].map(Math.floor).join(', ')+' だよ。');
       else if(action==='thanks')this.say('どういたしまして！一緒に遊ぼう。');
       else if(action==='hello')this.say('やっほー、'+name+'！ 何しようか？');
-      else if(action==='unavailable')this.say('家・整地・採掘・木材・板材などのクラフトに対応。道具の本格クラフトとアイテム渡しはまだ未対応だよ。');
-      else this.say('「'+message.slice(0,24)+'」をどう実行するか分からなかったよ。家・整地・木材・採掘・追従なら頼んでね。');
+      else this.talk(name,message,isOwner);
     }
     tick(){
       if(this.ended||this.state!=='playing'||!this.position||this.health<=0)return;
-      const p=this.position;this.flushChat();
-      if(this.commands===null){this.idleLook();if(Date.now()-this.lastPromptAt>30000){this.lastPromptAt=Date.now();this.say('コマンドあり？ なし？ チャットで答えてくれたら始めるよ。');}this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;}
-      if(this.inventoryTick()||this.eatTick()||this.survivalTick()){
+      const p=this.position;
+      if(this.jump){
+        // Two physics steps per 100 ms. Revalidate the live task at the
+        // apex. Stopping, changing orders or losing support only lands us.
+        const j=this.jump,dy=[.753,1.166,1.249,1.024,.495,0][j.step++];
+        p.y=j.y+dy;
+        if(!dy)this.jump=null;
+        this.send(posPacket(p,!dy));
+        if(j.step===3&&!this.halted&&this.mode==='work'&&this.job?.tasks[0]===j.task&&
+            !this.job.paused&&!this.workAction&&this.health>6&&this.food>3&&interaction(this.world,p,j.task))this.workTick();
+        return;
+      }
+      if(this.tpTick())return;
+      this.flushChat();
+      if(this.commands===null||this.halted){this.idleLook();this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;}
+      if(this.evadeDanger()||this.inventoryTick()||((this.auto||this.mode==='work'||this.eating)&&this.eatTick())||this.survivalTick()){
         if(!this.path.length)this.idleLook();
         this.send(posPacket(p,this.world.stand(Math.floor(p.x),Math.round(p.y),Math.floor(p.z))));return;
       }
@@ -1070,13 +1905,107 @@
     stop(message='Chappyが退出しました'){
       if(this.ended)return;try{this.cancelAction();}catch{}this.ended=true;this.state='closed';clearTimeout(this.timeout);clearInterval(this.timer);
       try{this.dc?.close();}catch{}try{this.pc?.close();}catch{}try{this.signal?.close();}catch{}
-      this.chatQueue=[];this.pendingRequest=null;this.world.clear();this.entities.clear();this.players.clear();this.show(message);
+      this.dropThought();this.dialogue=[];this.chatQueue=[];this.pendingRequest=null;this.world.clear();this.entities.clear();this.players.clear();this.show(message);
     }
   }
-  if(testMode){globalThis.ChappyTest={Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion,commandChoice,makeJob,workSize,workCommand,jobMaterial,readSlot,blockPos,digPacket,placePacket,interaction,workRoute,toolFor,materialFor,craftPlan,predictClick,inventoryClickPacket,foodPacket,nearbyNaturalLogs,totalItem,stackCount};return;}
+  function landing(world,target){
+    const base=point(target);
+    for(const dy of [0,-1,1,-2,2])for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1],[2,0],[-2,0],[0,2],[0,-2]]){
+      const x=base.x+dx,y=base.y+dy,z=base.z+dz;
+      if(Math.abs(x)>=30000000||Math.abs(z)>=30000000||y<1||y>254)continue;
+      if(!world.stand(x,y,z)||world.block(x,y,z)!==0||world.block(x,y+1,z)!==0)continue;
+      if(![1,2,3,4,5,7,12,13,17,20,24,35,45,48,49,80,82,87,98,112,121,155,159,172].includes(world.block(x,y-1,z)))continue;
+      if(faces.some(([a,,b])=>[10,11,51,81].includes(world.block(x+a,y,z+b))))continue;
+      if(Math.hypot(x+.5-target.x,z+.5-target.z)<.8)continue;
+      return {x,y,z};
+    }
+    return null;
+  }
+  // While waiting for a distant destination, only decode terrain in the
+  // 3x3 chunk area around the host. Never infer support from empty data.
+  function destinationTerrain(q,id,r){
+    const w=q.terrain;
+    const near=(x,z)=>Math.abs(x-Math.floor(q.target.x/16))<=1&&Math.abs(z-Math.floor(q.target.z/16))<=1;
+    if(id===0x21){
+      const x=r.i32(),z=r.i32(),whole=!!r.u8(),mask=r.u16();
+      if(near(x,z))w.load(x,z,mask,r.take(r.vint()),whole);
+    }else if(id===0x26){
+      const sky=!!r.u8(),n=r.vint(),chunks=[];if(n<0||n>256)return;
+      for(let i=0;i<n;i++)chunks.push({x:r.i32(),z:r.i32(),mask:r.u16()});
+      for(const c of chunks){
+        let count=0;for(let j=0;j<16;j++)if(c.mask&(1<<j))count++;
+        const data=r.take(count*(8192+2048+(sky?2048:0))+256);
+        if(near(c.x,c.z))w.load(c.x,c.z,c.mask,data,true);
+      }
+    }else if(id===0x23){
+      const p=r.position();w.change(p.x,p.y,p.z,r.vint());
+    }else if(id===0x22){
+      const x=r.i32(),z=r.i32(),n=r.vint();if(n<0||n>65536||!near(x,z))return;
+      for(let i=0;i<n;i++){const h=r.u8(),y=r.u8();w.change(x*16+(h>>4),y,z*16+(h&15),r.vint());}
+    }
+  }
+  // A long-distance TP may remove the owner from the guest's entity list
+  // before it receives a movement packet. Observe only the integrated
+  // server's local login, stop notifications, position and nearby terrain.
+  // The host hears its own stop before a remote guest does. No writes to the worker.
+  function observeLocalPlayer(worker,getBot,onHost=()=>{}){
+    let host='',last=null;
+    worker.addEventListener('message',({data})=>{
+      if(data?.ch!=='~!LOCAL_PLAYER')return;
+      const buf=data.dat;
+      if(!buf||buf.byteLength<1)return;
+      const current=getBot(),pending=current?.tpPending;
+      if(host&&current?.state==='playing'&&current.owner.toLowerCase()===host&&
+          buf.byteLength>57&&buf.byteLength<=8192&&new Uint8Array(buf,0,1)[0]===2){
+        try{
+          const r=new Reader(buf);r.u8();
+          const line=playerChat(r.string());
+          if(line?.name.toLowerCase()===host&&stops.test(requestText(line.message))&&!current.halted)
+            current.stopOrders(true);
+        }catch{/* Not a player chat notification. */}
+        return;
+      }
+      if(!pending&&(buf.byteLength<34||buf.byteLength>57))return;
+      if(buf.byteLength>4194304)return;
+      try{
+        const id=new Uint8Array(buf,0,1)[0];
+        if(pending&&!pending.sent&&host&&current.owner.toLowerCase()===host&&[0x21,0x22,0x23,0x26].includes(id)){
+          const chunks=new Reader(buf);chunks.u8();destinationTerrain(pending,id,chunks);return;
+        }
+        if(id!==2&&id!==8||buf.byteLength>57)return;
+        const r=new Reader(buf);r.u8();
+        if(id===2&&r.b[1]===36){
+          if(!/^[a-f0-9-]{36}$/i.test(r.string()))return;
+          const name=r.string();
+          // Eagler's integrated login appends two protocol bytes after
+          // the name, whereas the standard login ends at the name.
+          if(/^[A-Za-z0-9_]{1,16}$/.test(name)&&[0,2].includes(r.b.length-r.i)){
+            host=name.toLowerCase();last=null;onHost(name);
+          }
+          return;
+        }
+        if(!host||id!==8||r.b.length!==34)return;
+        const p={x:r.f64(),y:r.f64(),z:r.f64(),yaw:r.f32(),pitch:r.f32()};
+        const mask=r.u8(),flags=mask&7;
+        if(!Object.values(p).every(Number.isFinite))return;
+        const repeated=last&&flags===last.flags&&dist(p,last.p)<.001&&Date.now()-last.at<1600;
+        last={p,flags,at:Date.now()};
+        if(repeated||!current||current.owner.toLowerCase()!==host)return;
+        const owner=current.ownerEntity();
+        if(!owner&&flags!==0)return;
+        const jump=['x','y','z'].some((k,i)=>flags&(1<<i)?Math.abs(p[k])>.1:!owner||Math.abs(p[k]-owner[k])>.1);
+        if(jump){
+          for(const [i,k] of ['x','y','z','yaw','pitch'].entries())if(mask&(1<<i))p[k]+=owner?.[k]||0;
+          current.ownerTeleported('host',p);
+        }
+      }catch{/* Ignore unfamiliar local packet formats. */}
+    });
+  }
+  if(testMode){globalThis.ChappyTest={landing,understand,locate,sight,namedBlock,observeLocalPlayer,Reader,bytes,vi,str,packet,loginPacket,posPacket,World,route,playerChat,intent,Companion,commandChoice,makeJob,workSize,workCommand,jobMaterial,readSlot,blockPos,digPacket,placePacket,interaction,workRoute,toolFor,materialFor,craftPlan,predictClick,inventoryClickPacket,foodPacket,nearbyNaturalLogs,totalItem,stackCount};return;}
   // Only show the companion control after THIS browser has opened a host
   // room. No room enumeration and no automatic joining other people's rooms.
   let hosted=null,bot=null,button=null,panel=null,status=null,owner=null,launch=null;
+  let localHost='';
   function clearHosted(socket){
     if(hosted?.socket!==socket)return;
     hosted=null;
@@ -1110,14 +2039,14 @@
     panel.append(owner);
     launch=document.createElement('button');launch.textContent='チャッピーを呼ぶ';launch.style.cssText='margin-top:9px;width:100%;padding:10px;border:0;border-radius:8px;background:#83e8c2;color:#10342d;font-weight:bold;';
     panel.append(launch);
-    status=document.createElement('p');status.textContent='参加後、チャットで「あり」「なし」。入力したホストの名前で「自立して」「家を建てて」などを頼めます。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
+    status=document.createElement('p');status.textContent='「僕の目の前に石の家を建てて」「右に3マスの所に作業台を置いて」など、チャットで話しかけてね。自動TPは追従中で、共有設定の Allow Cheats とコマンドありの時だけ。';status.style.cssText='font-size:12px;line-height:1.5;margin-bottom:0;';panel.append(status);
     root.append(panel);document.body.append(root);
     for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','keydown','keyup','wheel','click'])root.addEventListener(event,e=>e.stopPropagation());
-    button.onclick=()=>{panel.hidden=!panel.hidden;};
+    button.onclick=()=>{if(localHost)owner.value=localHost;panel.hidden=!panel.hidden;};
     launch.onclick=()=>{
       if(bot&&!bot.ended){bot.stop();return;}
       if(!hosted){renderStatus('先に Invite で共有ワールドを開いてね。');return;}
-      const name=owner.value.trim();if(!/^[A-Za-z0-9_]{1,16}$/.test(name)){renderStatus('ホストのゲーム内名前を入れてね。');return;}
+      const name=localHost||owner.value.trim();if(!/^[A-Za-z0-9_]{1,16}$/.test(name)||name.toLowerCase()==='chappy'){renderStatus('ホストのゲーム内名前を入れてね。');return;}
       try{localStorage.setItem('hibiki.chappy.owner',name);}catch{}
       bot=new Companion(hosted.code,name,renderStatus);try{bot.start();panel.hidden=true;}catch(err){bot.stop('接続を開始できません: '+err.message);}
     };
@@ -1150,6 +2079,16 @@
         },{once:true});
       }catch{}
       return socket;
+    }});
+  }catch{}
+  const WorkerClass=window.Worker;
+  if(typeof WorkerClass==='function')try{
+    window.Worker=new Proxy(WorkerClass,{construct(target,args,newTarget){
+      const worker=Reflect.construct(target,args,newTarget);
+      try{
+        if(String(args[0]).startsWith('blob:'+location.origin+'/'))observeLocalPlayer(worker,()=>bot,name=>{localHost=name;});
+      }catch{}
+      return worker;
     }});
   }catch{}
   window.addEventListener('pagehide',()=>{try{bot?.stop();}catch{}});
