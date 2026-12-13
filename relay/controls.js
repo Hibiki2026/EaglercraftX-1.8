@@ -47,7 +47,8 @@
     #lb-stick:before{content:"";position:absolute;width:100%;height:100%;background:#071b3280;border:2px solid #bfeaff88;border-radius:50%}
     #lb-stick:after{content:"";position:absolute;inset:-12% -12% -12% -18%}
     #lb-knob{position:relative;width:42%;aspect-ratio:1;border-radius:50%;background:#81d3ffe6;border:2px solid #e3f6ff;z-index:1;pointer-events:none}
-    #lb-slots{position:absolute;inset:0;touch-action:none;pointer-events:auto}
+    #lb-slots{position:absolute;inset:0;pointer-events:none}
+    #lb-slots.lb-single{touch-action:none;pointer-events:auto}
     #lb-actions{position:absolute;display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:wrap;bottom:var(--bottom);left:50%;transform:translateX(-50%);width:max-content;max-width:98%}
     #lb-actions small{font-size:12px;padding:5px 9px;background:#091932db;border-radius:8px}
     #lb-predict{position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:28px;height:28px;border:2px dashed #6dffbe;border-radius:6px;box-shadow:0 0 0 1px #123}
@@ -58,9 +59,9 @@
     <button type="button" id="lb-settings" title="一時停止メニューを開く">⚙ 設定</button>
     <div id="lb-stick" aria-label="移動スティック"><div id="lb-knob"></div></div>
     <div id="lb-extra"><button id="lb-jump">ジャンプ</button><button id="lb-sneak">しゃがむ</button></div>
-    <div id="lb-tools"><button id="lb-move" aria-pressed="true">スティック</button><button id="lb-bag">持ち物</button><button id="lb-craft">配置</button></div>
+    <div id="lb-tools"><button id="lb-move" aria-pressed="true">スティック</button><button id="lb-bag">持ち物</button><button id="lb-craft">配置補助</button></div>
     <div id="lb-slots" hidden><div id="lb-predict" hidden></div><div id="lb-hit" hidden></div></div>
-    <div id="lb-actions" hidden><small>緑枠は移動先の予測</small><button id="lb-ai" aria-pressed="true">AI</button><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">操作に戻る</button></div>`;
+    <div id="lb-actions" hidden><small>緑枠は移動先の予測</small><button id="lb-ai" aria-pressed="true">AI</button><button id="lb-all" aria-pressed="true">まとめて</button><button id="lb-one" aria-pressed="false">1個ずつ</button><button id="lb-return">補助を閉じる</button></div>`;
     const el=id=>pad.querySelector('#lb-'+id);
     const stick=el('stick'),knob=el('knob'),slots=el('slots'),hit=el('hit');
     let model=slotModel(),assist=true;
@@ -145,11 +146,12 @@
     el('move').onclick=()=>{
       release();
       const enabled=stick.hidden;
-      stick.hidden=el('extra').hidden=el('bag').hidden=!enabled;
+      stick.hidden=el('extra').hidden=!enabled;
       el('move').setAttribute('aria-pressed',String(enabled));
     };
     function single(v){
       resetHint();one=v;
+      slots.classList.toggle('lb-single',v);
       el('all').setAttribute('aria-pressed',String(!v));
       el('one').setAttribute('aria-pressed',String(v));
     }
@@ -162,8 +164,8 @@
       hit.hidden=true;
       slots.hidden=el('actions').hidden=!active;
       el('settings').hidden=el('tools').hidden=active;
-      stick.hidden=el("extra").hidden=active||el('bag').hidden;
-      el('return').textContent=bag?'閉じる':'操作に戻る';
+      stick.hidden=el("extra").hidden=active||el('move').getAttribute('aria-pressed')!=='true';
+      el('return').textContent=bag?'閉じる':'補助を閉じる';
     }
     el('settings').onclick=()=>{
       release();
@@ -177,10 +179,27 @@
     el('all').onclick=()=>single(false);
     el('one').onclick=()=>single(true);
     window.addEventListener('keydown',e=>{
-      if(e.isTrusted && !slots.hidden && (e.code==='Escape'||e.code==='KeyE'))items(false);
+      if(!e.isTrusted || e.repeat || e.altKey || e.ctrlKey || e.metaKey ||
+         e.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
+      if(!slots.hidden && (e.code==='Escape'||e.code==='KeyE'))items(false);
+      else if(e.code==='KeyE' && !e.defaultPrevented)items(true,true);
     },true);
-    // A tap maps to the game's normal slot action. No slot indexing or
-    // optimistic inventory state: recipes and stacks stay authoritative.
+    function predict(x,y){
+      hint.hidden=true;
+      if(assist){
+        const radius=Math.min(14,7/(window.devicePixelRatio||1));
+        const next=model({x,y,mode:Number(fromBag)*2+Number(one)},radius);
+        if(next){
+          hint.style.left=next.x+'px';hint.style.top=next.y+'px';hint.hidden=false;
+        }
+      }
+    }
+    // Native input owns normal taps and drags. Prediction only observes
+    // releases; never replay a normal click or prevent a canvas gesture.
+    canvas.addEventListener('pointerup',e=>{
+      if(!slots.hidden && !one)predict(e.clientX,e.clientY);
+    },{passive:true});
+    // Only explicit single-item placement translates a tap into right-click.
     slots.onpointerdown=e=>{
       if(tap)return;
       e.preventDefault();
@@ -197,14 +216,7 @@
       if(Math.hypot(e.clientX-x,e.clientY-y)>13)return;
       const box=canvas.getBoundingClientRect();
       if(x<box.left||y<box.top||x>=box.right||y>=box.bottom)return;
-      hint.hidden=true;
-      if(assist){
-        const radius=Math.min(14,7/(window.devicePixelRatio||1));
-        const next=model({x,y,mode:Number(fromBag)*2+Number(one)},radius);
-        if(next){
-          hint.style.left=next.x+'px';hint.style.top=next.y+'px';hint.hidden=false;
-        }
-      }
+      predict(x,y);
       const button=one?2:0;
       for(const type of ['mousemove','mousedown','mouseup']){
         canvas.dispatchEvent(new MouseEvent(type,{clientX:x,clientY:y,button:type==='mousemove'?0:button,
