@@ -14,27 +14,37 @@ export function lbSection(cache,origin,registry,air){
 }
 export function lbAdvance(it){
   const ids=it.lbIds,base=it.a4F.cXj,pos=it.a5u;
-  for(let n=it.lbIndex;n<4096;n++){
-    const x=n&15,y=(n>>4)&15,z=n>>8;
-    if(ids[(y<<8)|(z<<4)|x]===0)continue;
+  let n=it.lbIndex;
+  while(n<4096){
+    // X is contiguous in storage: compute the address once for each row
+    // instead of decoding 3 coordinates for every empty block.
+    const end=(n|15)+1;
+    let index=((n&240)<<4)|((n>>4)&240)|(n&15);
+    while(n<end && ids[index]===0){n++;index++;}
+    if(n===end)continue;
     it.lbIndex=n+1;
-    pos.k=base.k+x;pos.u=base.u+y;pos.m=base.m+z;
+    pos.k=base.k+(n&15);pos.u=base.u+((n>>4)&15);pos.m=base.m+(n>>8);
     return 1;
   }
+  it.lbIndex=4096;
   return 0;
+}
+export function lbTerrainBudget(){
+  const value=typeof window==='undefined'?5:window.__lbTerrainBudgetMs;
+  return Number.isFinite(value)?Math.max(3.5,Math.min(8,value)):5;
 }
 export function terrainEdits(hash){
   if(hash!==u53)return [];
   return [...playEdits,
-    [9774548,'',lbSection.toString()+'\n'+lbAdvance.toString()+'\n'],
+    [9774548,'',lbSection.toString()+'\n'+lbAdvance.toString()+'\n'+lbTerrainBudget.toString()+'\n'],
     [9776133,'u=$z;', 'u=$z;u.lbIds=lbSection(m,h,HXz,HLp.r);if(u.lbIds){u.lbIndex=0;u.a5u=new BJ;}'],
     [9776371,'case 13:$z=D3P(u);','case 13:$z=u.lbIds?lbAdvance(u):D3P(u);'],
     [9776844,'case 20:$z=F4A(u);','case 20:$z=u.lbIds?u.a5u:F4A(u);'],
     [9776931,'q=$z;w=Db(q);','q=$z;if(q===m.c2M){$p=13;continue _;}w=Db(q);'],
     // Keep the original deadline and queue. Check after a complete task,
     // never yield with shared block/light caches partially populated.
-    [11548134,'f=HE7(d);','f=HE7(d);a.lbStart=d;'],
-    [11548851,'if(Dc(b,HE7(g*1000000.0)))','if(g-a.lbStart<5 && Dc(b,HE7(g*1000000.0)))']
+    [11548134,'f=HE7(d);','f=HE7(d);a.lbStart=d;a.lbBudget=lbTerrainBudget();'],
+    [11548851,'if(Dc(b,HE7(g*1000000.0)))','if(g-a.lbStart<a.lbBudget && Dc(b,HE7(g*1000000.0)))']
   ].sort((a,b)=>a[0]-b[0]);
 }
 export function terrainLoader(hash){

@@ -64,12 +64,19 @@ function relayClient() {
           const result = await request('poll', this.token, undefined, 'GET');
           const data = result.bytes, view = new DataView(data);
           let pos = 0;
+          let deadline = performance.now() + 8;
           while (pos < data.byteLength && this.readyState === 1) {
             if (pos+4 > data.byteLength) throw Error('Truncated frame');
             const n = view.getUint32(pos); pos += 4;
             if (n > 65552 || pos+n > data.byteLength) throw Error('Invalid frame');
             const bytes = data.slice(pos,pos+n); pos += n;
             this.fire(new MessageEvent('message', {data:this.binaryType === 'arraybuffer' ? bytes : new Blob([bytes])}));
+            // A chunk burst must not monopolize the browser thread. Yield
+            // between complete packets, preserving the reliable FIFO stream.
+            if(pos < data.byteLength && performance.now() >= deadline){
+              await new Promise(resolve=>setTimeout(resolve,0));
+              deadline=performance.now()+8;
+            }
           }
           if (result.close) { this.finish(Number(result.close)); return; }
         }
@@ -179,7 +186,13 @@ function makeHttpRelay(lobby, origin) {
         const frame=Buffer.allocUnsafe(bytes.length+4);
         frame.writeUInt32BE(bytes.length); bytes.copy(frame,4);
         this.frames.push(frame); this.size+=frame.length; queued+=frame.length;
-        flush(this);
+        // Messages produced together (e.g. a chunk batch) can share the
+        // waiting response. Do not force a whole extra HTTP poll for the
+        // remainder of a synchronous burst; no fixed batching delay.
+        if(this.wait && !this.flushScheduled){
+          this.flushScheduled=true;
+          queueMicrotask(()=>{this.flushScheduled=false;flush(this);});
+        }
       },
       close(code){close(this,code);}
     };
@@ -281,7 +294,7 @@ async function probeBrowser(base) {
   }
   const context={window:browser,location:loc,URL,EventTarget,Event,MessageEvent,
     CloseEvent:TestCloseEvent,DOMException,Blob,TextDecoder,ArrayBuffer,DataView,
-    Uint8Array,AbortController,setTimeout,clearTimeout,
+    Uint8Array,AbortController,setTimeout,clearTimeout,performance,
     fetch:(url,opts)=>fetch(new URL(url,base),{...opts,headers:{...opts.headers,Origin:origin}})};
   try{
     runInNewContext('('+relayClient.toString()+')();',context);

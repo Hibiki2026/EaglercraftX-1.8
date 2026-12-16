@@ -2,7 +2,11 @@ import {inputScript} from './game-input.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 
-execFileSync(process.execPath, ['--test', 'tests/chappy-core.test.mjs', 'tests/touch-display.test.mjs'], {stdio:'inherit'});
+// Verify the real signed bundle offsets before deploying an optimized client.
+// Run serially to limit build-time memory on small instances.
+execFileSync(process.execPath, ['--test', '--test-concurrency=1',
+  'tests/chappy-core.test.mjs', 'tests/touch-display.test.mjs',
+  'tests/terrain.test.mjs', 'tests/relay-burst.test.mjs'], {stdio:'inherit'});
 
 // Adapt only the dedicated site's launcher, keeping the offline file and its
 // signed payload intact. Fail the build if an upstream launcher changes.

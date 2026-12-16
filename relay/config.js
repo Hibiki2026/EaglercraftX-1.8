@@ -21,12 +21,44 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   // The HUD shares the world framebuffer. Sub-CSS resolution distorts
   // bitmap glyphs when the client upscales with nearest-neighbor sampling.
   const low=Math.max(floor,Math.min(0.6,scale));
-  const ratio=Math.min(native,quality==='low'?low:Math.max(1,floor));
+  // Large touch screens (including iPadOS desktop-mode Safari) otherwise
+  // render nearly a million pixels per frame even after the Retina cap.
+  // Choose once at startup; keep a readable HUD and stable input coordinates.
+  const largeTouch=typeof navigator!=='undefined' && navigator.maxTouchPoints>1 && short>=600;
+  const tablet=Math.max(floor,0.8,Math.min(1,Math.sqrt(550000/Math.max(1,innerWidth*innerHeight))));
+  const ratio=Math.min(native,quality==='low'?low:quality==='sharp'?Math.max(1,floor):
+    largeTouch?tablet:Math.max(1,floor));
   if(ratio<native){
     try { Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio}); }
     catch {} // Browser-managed resolution.
   }
 })();
+
+// Measure the actual presentation cadence, not a second animation loop.
+// A single large mesh is always allowed to finish. Only the budget for
+// subsequent whole mesh tasks is adjusted; simulation and packet order stay intact.
+function terrainFramePacer(publish){
+  let last=null,average=1000/60,samples=0,budget=5;
+  publish(budget);
+  return (now,visible=true)=>{
+    if(!visible || !Number.isFinite(now) || (last!==null && now-last>250)){
+      last=visible&&Number.isFinite(now)?now:null;
+      average=1000/60; samples=0; budget=5; publish(budget);
+      return;
+    }
+    if(last===null){last=now;return;}
+    const elapsed=now-last;
+    // Ignore duplicate presents within the same physical frame.
+    if(elapsed<5)return;
+    last=now;
+    average+=(elapsed-average)*0.16;
+    if(++samples%8!==0)return;
+    const target=average>30?3.5:average>22?5:average>18.5?6:8;
+    // Recover gradually to avoid alternating between FPS and chunk stalls.
+    const next=target<budget?target:Math.min(target,budget+0.75);
+    if(next!==budget){budget=next;publish(budget);}
+  };
+}
 
 function trackWorldFrames(gl){
   if(!gl?.blitFramebuffer)return;
@@ -35,14 +67,19 @@ function trackWorldFrames(gl){
   // Other passes (including shader depth copies) still need their depth.
   const depth=[gl.DEPTH_ATTACHMENT];
   const discard=typeof gl.invalidateFramebuffer==='function' && gl.canvas;
+  const pace=new URLSearchParams(location.search).get('quality')==='native'?null:
+    terrainFramePacer(ms=>{window.__lbTerrainBudgetMs=ms;});
   const blit=gl.blitFramebuffer;
   gl.blitFramebuffer=function(){
-    const present=arguments[8]===16384 && arguments[9]===9728;
-    if(present && discard && arguments[0]===0 && arguments[1]===0 &&
+    const present=gl.canvas && arguments[8]===16384 && arguments[9]===9728 &&
+       arguments[0]===0 && arguments[1]===0 &&
        arguments[4]===0 && arguments[5]===0 &&
        arguments[6]===gl.canvas.width && arguments[7]===gl.canvas.height &&
-       arguments[2]===arguments[6] && arguments[3]===arguments[7]){
-      gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,depth);
+       arguments[2]===arguments[6] && arguments[3]===arguments[7];
+    if(present){
+      if(discard)gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,depth);
+      if(pace && typeof performance!=='undefined')
+        pace(performance.now(),typeof document==='undefined'||!document.hidden);
     }
     return blit.apply(this,arguments);
   };

@@ -17,10 +17,10 @@ test('interactive loading precedes both original signed tags and starts without 
     if(!m[1].includes('octet-stream')) new Script(m[2]);
   }
 });
-test('HUD keeps CSS resolution by default, with explicit low and native overrides',()=>{
-  function ratio(innerWidth,innerHeight,devicePixelRatio,search=''){
+test('HUD keeps CSS resolution on desktop; touch tablets use a stable modest cap',()=>{
+  function ratio(innerWidth,innerHeight,devicePixelRatio,search='',maxTouchPoints=0){
     const window={devicePixelRatio,eaglercraftXOptsHints:{}};
-    runInNewContext(read('relay/config.js'),{window,innerWidth,innerHeight,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search}});
+    runInNewContext(read('relay/config.js'),{window,innerWidth,innerHeight,URLSearchParams,navigator:{maxTouchPoints},location:{protocol:'https:',pathname:'/play/',host:'test',search}});
     return window.devicePixelRatio;
   }
   assert.equal(ratio(768,1024,2),1);
@@ -32,6 +32,13 @@ test('HUD keeps CSS resolution by default, with explicit low and native override
   assert.equal(ratio(1024,768,2,'?quality=low'),0.625);
   assert.equal(ratio(1920,1080,0.9),0.9);
   assert.ok(ratio(1440,900,1,'?quality=low')<0.54);
+  const ipad=ratio(1024,768,2,'',5);
+  assert.ok(ipad>=0.8 && ipad<0.85);
+  assert.equal(ratio(768,1024,2,'',5),ipad);
+  assert.equal(ratio(1366,1024,2,'',5),0.8);
+  assert.equal(ratio(1024,768,2,'?quality=sharp',5),1);
+  assert.equal(ratio(1024,768,2,'?quality=native',5),2);
+  assert.equal(ratio(320,568,3,'',5),1.5);
 });
 
 test('only the game WebGL context switches to synchronized presentation',()=>{
@@ -77,4 +84,25 @@ test('only the full presentation blit discards depth before copying color',()=>{
   for(const mask of [256,16384])gl.blitFramebuffer(0,0,800,600,0,0,800,600,mask,9728);
   gl.blitFramebuffer(0,0,400,300,0,0,800,600,16384,9728);
   assert.deepEqual(calls,[256,[36008,36096],16384,16384]);
+});
+
+test('actual presentation cadence backs off during stalls and recovers terrain throughput',()=>{
+  const samples=[];
+  const window={eaglercraftXOptsHints:{}};
+  const context={window,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search:''},
+    samples};
+  runInNewContext(read('relay/config.js')+'\nvar pace=terrainFramePacer(n=>samples.push(n));',context);
+  let now=0;
+  const frames=(count,ms)=>{while(count--)context.pace(now+=ms);};
+  frames(60,1000/60);
+  assert.equal(samples.at(-1),8);
+  frames(48,40);
+  assert.equal(samples.at(-1),3.5);
+  frames(60,1000/60);
+  assert.equal(samples.at(-1),8);
+  context.pace(now+5000);
+  assert.equal(samples.at(-1),5);
+  context.pace(now+5001,false);
+  assert.equal(samples.at(-1),5);
+  assert.ok(samples.every(n=>n>=3.5&&n<=8));
 });

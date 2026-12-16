@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {Script,runInNewContext} from 'node:vm';
-import {terrainLoader,terrainEdits,lbSection,lbAdvance} from '../relay/terrain.mjs';
+import {terrainLoader,terrainEdits,lbSection,lbAdvance,lbTerrainBudget} from '../relay/terrain.mjs';
 
 test('u53 edits match exact decoded bytes and produce valid JavaScript',async()=>{
   const data=readFileSync('index.html','utf8').match(/id="eaglercraftXClientBundle">[^,]+,([^<]+)/);
@@ -30,13 +30,28 @@ test('u53 edits match exact decoded bytes and produce valid JavaScript',async()=
     HE7:x=>x,H9:function(){this.fn=null;},HM:function(){},
     GR:x=>x,JW:()=>queue.shift(),P7(){},E7G:()=>true,
     EAX:(_,job)=>{done.push(job);now+=3;},Dc:(a,b)=>a>b,
-    state:{Kt:{get el(){return queue.length;}},Xz:0}
+    lbTerrainBudget:()=>5,state:{Kt:{get el(){return queue.length;}},Xz:0}
   };
   runInNewContext(loop+';Do5(state,100000000)',ctxLoop);
   assert.deepEqual(done,[1,2]);
   assert.deepEqual(queue,[3,4]);
   runInNewContext('Do5(state,100000000)',ctxLoop);
   assert.deepEqual(done,[1,2,3,4]);
+  queue.push(5,6,7,8);
+  ctxLoop.lbTerrainBudget=()=>8;
+  runInNewContext('Do5(state,100000000)',ctxLoop);
+  assert.deepEqual(done,[1,2,3,4,5,6,7]);
+  assert.deepEqual(queue,[8]);
+});
+
+test('mesh time budget is bounded, with a safe default outside the renderer',()=>{
+  assert.equal(lbTerrainBudget(),5);
+  const ctx={window:{}};
+  const budget=runInNewContext('('+lbTerrainBudget+')',ctx);
+  for(const [value,expected] of [[undefined,5],[NaN,5],[-1,3.5],[6.25,6.25],[99,8]]){
+    ctx.window.__lbTerrainBudgetMs=value;
+    assert.equal(budget(),expected);
+  }
 });
 test('air skip preserves all occupied positions and ordering including negative coordinates',()=>{
   const air={},registry={jO:{f:{data:[air]}}},origin={k:-32,u:48,m:-16};
