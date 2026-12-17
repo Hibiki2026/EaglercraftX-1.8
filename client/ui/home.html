@@ -1,8 +1,122 @@
 <!doctype html>
 <html lang="ja">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>メンテナンス中</title>
-<style>body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#fff;color:#222;font:600 20px system-ui,sans-serif;text-align:center}p{margin:24px}</style>
-<p>現在メンテナンス中です。</p>
-</html>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>EaglercraftX 1.8 | LINK BASE GAMES</title>
+<!-- @home-styles -->
+</head>
+<body class="lb-app">
+<main class="window">
+<aside><div class="lights" aria-hidden="true"></div><div class="brand"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5h8q4 0 5 6l1 6q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-6q1-6 5-6ZM6 11h4M8 9v4m7-1h.1M18 10h.1"/></svg> LINK BASE <small>GAMES</small></div><nav aria-label="ゲームメニュー"><button data-view="play" aria-controls="play"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16l14-8Z"/></svg>プレイ</button><button data-view="save" aria-controls="save"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a9 3 0 1 0 18 0a9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0"/></svg>保存</button><button data-view="help" aria-controls="help"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 0-1 2m0 3h.01"/></svg>接続ヘルプ</button></nav></aside>
+<div class="pane">
+<header><strong>Hibiki Worlds</strong><div class="status" role="status"><span id="light"></span><span id="status">中継先を確認中…</span><button id="retry" hidden>再確認</button></div>
+</header>
+<div class="content">
+<section id="play">
+<div class="banner"><svg class="lb-landscape" viewBox="0 0 360 130" preserveAspectRatio="xMaxYMid slice" shape-rendering="crispEdges" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#102055"/><stop offset=".55" stop-color="#3156a3"/>
+          <stop offset=".86" stop-color="#43a6cb"/><stop offset="1" stop-color="#a2e3e7"/>
+        </linearGradient>
+        <radialGradient id="halo">
+          <stop stop-color="#d4ffff" stop-opacity=".84"/><stop offset="1" stop-color="#68ddff" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="lake" x2="0" y2="1">
+          <stop stop-color="#3b95bb"/><stop offset=".55" stop-color="#215087"/><stop offset="1" stop-color="#12295a"/>
+        </linearGradient>
+        <path id="fir" d="M-1 0v-6h-7v-3h3v-3h2v-2h-3v-3h2v-3h2v-2h-2v-3h2v-4h1v-4h2v4h1v4h2v3H2v2h2v3h2v3H3v2h2v3h3v3H1v6Z"/>
+        <g id="woods">
+          <use href="#fir" transform="scale(.72)"/><use href="#fir" x="8"/>
+          <use href="#fir" transform="translate(16 1) scale(.58)"/><use href="#fir" transform="translate(21) scale(.85)"/>
+          <use href="#fir" transform="translate(28) scale(.56)"/>
+        </g>
+        <path id="star" d="M-2 0h2v-2h1v2h2v1H1v2H0V1h-2Z"/>
+        <g id="pane" fill="#ffde82"><path d="M0 0h3v3H0zm4 0h3v3H4zM0 4h3v3H0zm4 0h3v3H4z"/><path fill="#ffad51" d="M0 6h3v1H0zm4 0h3v1H4z"/></g>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h360v94H0z"/>
+      <g fill="#bdeeff">
+        <path d="M192 7h1v1h-1zm3 27h1v1h-1zm12-12h1v1h-1zm18-7h1v1h-1zm11-10h1v1h-1zm27 8h1v1h-1zm16 16h1v1h-1zm7-18h1v1h-1zm27 6h1v1h-1zm12 16h1v1h-1zm25-25h1v1h-1zm-12 11h1v1h-1zM98 17h1v1h-1zm34-9h1v1h-1zm19 14h1v1h-1zm-26 7h1v1h-1zm51-11h1v1h-1z"/>
+        <g class="lb-stars">
+          <use href="#star" x="215" y="31"/><use href="#star" x="301" y="19"/><use href="#star" x="161" y="10"/>
+          <use href="#star" x="337" y="37"/><use href="#star" x="279" y="46"/>
+        </g>
+      </g>
+      <circle cx="255" cy="43" r="52" fill="url(#halo)"/>
+      <path fill="#f6ffff" d="M248 26h14v3h5v4h3v4h2v12h-2v4h-3v4h-5v3h-14v-3h-5v-4h-3v-4h-2V37h2v-4h3v-4h5Z"/>
+      <path fill="#cbf4fc" d="M245 36h4v-3h4v5h-3v3h-5zm-3 10h4v3h-4zm12 7h5v-4h5v6h-3v2h-7z"/>
+      <path fill="#9adffa" opacity=".48" d="M156 41h13v-4h15v3h9v3h8v2h-45zm36 14h21v-3h8v-3h11v4h13v2h9v2h-62zm72-13h20v-4h13v-3h11v4h12v3h11v2h-67zm11 14h30v2h-30zM95 31h21v-4h10v3h12v4H95z"/>
+      <!-- Far ridge and the forest on the opposite shore. -->
+      <path fill="#406fa5" d="M95 92V60h48V46h14v9h11v8h10v8h11v-4h10V56h9V45h10v9h6v6h8v9h7v6h8v5h15v-7h9v-8h6v-6h10v-8h10v10h10v10h53v21Z"/>
+      <path fill="#7ab3d6" d="M198 60h6v-8h4v-7h10v9h6v6h-9v-5h-4v4h-5v5h-8zm77 4h7v-5h5v-8h10v9h-5v-3h-3v5h-6v5h-8z"/>
+      <path fill="#23538a" d="M106 92V49h28v9h15v7h14v-4h7v-6h11v9h9v8h18v-5h12v8h10v5h7v4h28v-6h11v-7h10v-5h19v12h55v14Z"/>
+      <g fill="#153c6b">
+        <use href="#woods" transform="translate(177 91) scale(.7)"/><use href="#woods" transform="translate(197 91) scale(.51)"/>
+        <use href="#woods" transform="translate(210 91) scale(.38)"/><use href="#woods" transform="translate(220 91) scale(.3)"/>
+        <use href="#woods" transform="translate(229 91) scale(.19)"/><use href="#woods" transform="translate(264 91) scale(.36)"/>
+        <use href="#woods" transform="translate(273 91) scale(.55)"/><use href="#woods" transform="translate(288 91) scale(.94)"/>
+      </g>
+      <path fill="url(#lake)" d="M0 90h360v40H0Z"/>
+      <path fill="#76cde3" opacity=".6" d="M210 90h70v1h-70zm27 8h12v1h-12zm-25 9h17v1h-17zm15 8h17v1h-17zm38-5h21v1h-21zm-38-17h8v1h-8zm34 28h14v1h-14zm-66-6h9v1h-9z"/>
+      <path class="lb-waves" fill="#aff6ff" d="M241 91h25v1h-25zm5 2h14v1h-14zm3 2h16v2h-16zm-5 5h17v1h-17zm9 3h14v1h-14zm-7 2h10v1h-10zm9 4h6v1h-6zm-18 3h16v1h-16zm10 5h10v1h-10zm-4 7h7v1h-7z"/>
+      <path fill="#0c2f54" d="M360 57h-14v6h-13v10h-35v11h-13v6h-10v5h-5v3h18v3h72Z"/>
+      <g fill="#092745">
+        <use href="#woods" transform="translate(329 90) scale(1.36)"/><use href="#fir" transform="translate(354 91) scale(2.2)"/>
+        <use href="#fir" transform="translate(291 93) scale(.84)"/>
+      </g>
+      <!-- Lantern-lit cabin, chimney and the stepped bank. -->
+      <path fill="#192440" d="M299 90V72h32v18zm21-20V57h5v13z"/>
+      <path fill="#613a3a" d="M300 73h18v17h-18z"/>
+      <path fill="#b7623d" d="M300 73h18v2h-18zm0 5h18v1h-18zm0 6h18v1h-18zm0 4h18v1h-18z"/>
+      <path fill="#17213b" d="M295 74v-4h4v-4h4v-4h4v-3h16v3h3v4h4v4h4v4z"/>
+      <path fill="#3b5073" d="M308 60h15v3h-15zm4 5h14v2h-14zm4 4h14v2h-14z"/>
+      <path fill="#91443e" d="M300 73v-3h3v-4h4v-3h4v3h3v4h3v3z"/>
+      <path fill="#ffbe60" d="M308 68h3v3h-3z"/>
+      <use href="#pane" x="304" y="77"/><use href="#pane" x="321" y="77"/>
+      <path fill="#b7def1" opacity=".46" d="M321 54v-4h5v4zm4-7v-4h6v4zm6-6v-5h7v5z"/>
+      <path fill="#0c2037" d="M282 99v-4h8v-6h53v-5h17v20h-56v-3h-15v-2z"/>
+      <path fill="#328080" d="M282 95h8v-6h48v3h-45v5h-11zm12 4h21v2h-21z"/>
+      <path fill="#ffc269" d="M300 89h14v2h-14zm7 2h4v3h-4zm-5 3h7v2h-7zm-4 2h6v2h-6z"/>
+      <path fill="#ffbf77" opacity=".76" d="M295 103h14v1h-14zm5 3h12v2h-12zm-5 4h12v1h-12zm-2 4h7v1h-7z"/>
+      <path fill="#081932" d="M0 55h81v9h37v11h34v9h20v6h19v5h12v4h9v3h-21v5h-14v7h22v5h18v5h15v6H0zm360 40h-25v9h-11v6h-12v5h-21v5h-18v5h-12v5h99Z"/>
+      <g fill="#081932">
+        <use href="#woods" transform="translate(135 85) scale(1.25)"/><use href="#fir" transform="translate(178 95) scale(1.12)"/>
+        <use href="#woods" transform="translate(185 100) scale(.64)"/><use href="#fir" transform="translate(340 116) scale(1.6)"/>
+        <use href="#woods" transform="translate(315 116) scale(.84)"/>
+      </g>
+      <path fill="#1c525f" d="M163 114h36v4h18v4h-20v-4h-34zm111 8h18v-6h18v3h-15v5h-21z"/>
+      <path fill="#ffe68b" d="M188 109h2v2h-2zm21 10h2v2h-2zm84-6h2v2h-2zm21-12h2v2h-2zm-33-14h2v2h-2z"/>
+    </svg>
+
+<div class="caption"><span>共有ワールド</span><h1>EaglercraftX 1.8</h1></div></div>
+<div class="actions"><a class="primary" href="/play/">▶　ゲームを開く</a><button id="share">招待用URLをコピー</button></div>
+<input id="link" aria-label="招待用URL" readonly hidden>
+<h2>友達と遊ぶ</h2>
+<p>同じURLを開いて、ホストが発行した7文字のコードで合流できます。</p>
+<div class="grid">
+<article>
+<h2><span class="tag">HOST</span>ワールドを開く人</h2>
+<ol><li><b>Singleplayer</b> からワールドを開く。</li><li>一時停止メニューの <b>Invite</b> を押す。</li><li><b>Start Shared World</b> を押し、緑のコードを友達に伝える。</li><li>チャッピーと遊ぶ場合は、共有開始後に右上の「チャッピーを呼ぶ」を押す（試験機能）。</li></ol>
+</article>
+<article>
+<h2><span class="tag">JOIN</span>参加する人</h2>
+<ol><li>友達と違う名前で <b>Singleplayer</b> を開く。</li><li>左上の <b>Join Shared World</b> を押す。</li><li>7文字を入れて <b>Join World</b> を押す。大文字・小文字はどちらでもOK。</li></ol>
+</article>
+</div>
+<div class="foot">共有中はホストの画面を開いたままにしてください。直接接続では相手にIPアドレスが伝わることがあります。コードは知っている相手だけに伝えましょう。</div>
+
+</section>
+<section id="save" hidden><h1>ワールドの保存</h1><article>
+<p>地形や建物、持ち物はホスト側のブラウザに保存されます。終了は <b>Save and Quit to Title</b> を押し、タイトルに戻るまで待ちます。次回は同じ端末・ブラウザ・URLから <b>Singleplayer</b> でワールドを開き、もう一度招待してください。</p>
+<p>プライベートブラウズやサイトデータの削除で消えることがあります。大切なワールドは一覧で選んで <b>Backup</b> からEPK形式で書き出してください。以前のURLから移す場合は <b>Create New World → Load EPK File</b> で読み込めます。</p>
+<div class="row"><span id="saveStatus" role="status">保存先を確認中…</span><button id="protect" class="sub" hidden>自動削除から保護する</button></div>
+</article></section>
+<section id="help" hidden><h1>接続ヘルプ</h1><article>
+<p>両方の端末が同じURLにいるか確認してください。初回に説明画面が出たら <b>Continue</b> を押します。参加画面の左上にある <b>Network Settings</b> に Hibiki Relay がない場合は <b>Load Defaults</b> で初期設定を読み込み、<b>Refresh</b> を押します。手動の中継先設定がある場合は先に控えてください。</p>
+<p>端末間の直接接続を優先し、つながらない場合は同じサイトの中継を試します。ホストが閉じた部屋のコードは無効です。iPadの画面ロックや別アプリへの切り替えで接続が切れた場合は、新しいコードで参加し直してください。</p>
+</article></section>
+<div id="notice" role="status"></div>
+</div></div></main>
+<!-- @home-scripts -->
+</body></html>
