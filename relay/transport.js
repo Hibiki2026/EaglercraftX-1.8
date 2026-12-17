@@ -100,6 +100,8 @@
       else this.pipe?.close();
       this.connectionState = this.iceConnectionState = 'connected';
       this.channel.readyState = 'open';
+      if(this.joining && this.ticket && typeof window.dispatchEvent==='function')
+        window.dispatchEvent(new CustomEvent('lb-online-link',{detail:{link:this,active:true}}));
       link.addEventListener('message', e => this.channel.dispatchEvent(new MessageEvent('message', {data:e.data})));
       link.addEventListener('close', () => this.close());
       if (this.joining) emit(this.channel, 'open');
@@ -115,6 +117,8 @@
       this.pc.close();
       this.pipe?.close();
       this.channel.readyState = this.connectionState = this.iceConnectionState = 'closed';
+      if(this.joining && this.ticket && this.link && typeof window.dispatchEvent==='function')
+        window.dispatchEvent(new CustomEvent('lb-online-link',{detail:{link:this,active:false}}));
       emit(this.channel, 'close');
       emit(this, 'connectionstatechange');
     }

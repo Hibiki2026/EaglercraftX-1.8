@@ -6,6 +6,7 @@ import {gzipSync} from 'node:zlib';
 import {runInNewContext} from 'node:vm';
 import {WebSocket, WebSocketServer} from 'ws';
 import {Lobby} from './protocol.mjs';
+import {OnlinePresence,onlineHandler} from './online.mjs';
 
 const port = Number(process.env.PORT || 8111);
 const onRender = process.env.RENDER === 'true';
@@ -23,6 +24,7 @@ function relayClient() {
     const timer = setTimeout(() => ctl.abort(), 25000);
     const headers = {};
     if (token) headers['X-Relay-Session'] = token;
+    if(action==='open'&&window.__lbPresenceId)headers['X-Hibiki-Presence']=window.__lbPresenceId;
     if (body) headers['Content-Type'] = 'application/octet-stream';
     return fetch(endpoint + action, {method, headers, body, signal:ctl.signal,
       credentials:'same-origin', cache:'no-store'}).then(async res => {
@@ -69,6 +71,15 @@ function relayClient() {
             if (pos+4 > data.byteLength) throw Error('Truncated frame');
             const n = view.getUint32(pos); pos += 4;
             if (n > 65552 || pos+n > data.byteLength) throw Error('Invalid frame');
+            if(!this.checkedHello){
+              this.checkedHello=true;
+              if(n===11&&view.getUint8(pos)===0&&view.getUint8(pos+1)===1&&
+                 view.getUint8(pos+2)===1&&view.getUint8(pos+3)===7){
+                this.onlineHost=true;
+                if(typeof window.dispatchEvent==='function')
+                  window.dispatchEvent(new CustomEvent('lb-online-link',{detail:{link:this,active:true}}));
+              }
+            }
             const bytes = data.slice(pos,pos+n); pos += n;
             this.fire(new MessageEvent('message', {data:this.binaryType === 'arraybuffer' ? bytes : new Blob([bytes])}));
             // A chunk burst must not monopolize the browser thread. Yield
@@ -142,6 +153,8 @@ function relayClient() {
     finish(code) {
       if (this.readyState === 3) return;
       this.readyState=3; this.queue.length=0; this.bufferedAmount=0;
+      if(this.onlineHost&&typeof window.dispatchEvent==='function')
+        window.dispatchEvent(new CustomEvent('lb-online-link',{detail:{link:this,active:false}}));
       this.fire(new CloseEvent('close',{code,wasClean:code===1000,reason:''}));
     }
   }
@@ -161,7 +174,7 @@ function makeHttpRelay(lobby, origin) {
   function flush(s, idle=false) {
     if(!s.wait || (!s.frames.length && s.readyState===1 && !idle)) return;
     const res=s.wait; s.wait=null; clearTimeout(s.timer);
-    const body=Buffer.concat(s.frames,s.size); drop(s);
+    const body=s.frames.length===1?s.frames[0]:Buffer.concat(s.frames,s.size); drop(s);
     if(s.readyState===3) res.setHeader('X-Relay-Close',String(s.code));
     res.setHeader('Content-Type','application/octet-stream');
     res.end(body);
@@ -173,13 +186,14 @@ function makeHttpRelay(lobby, origin) {
     lobby.remove(s);
     flush(s);
   }
-  function create() {
+  function create(presenceId) {
     const id=randomBytes(24).toString('hex');
-    const s={id, readyState:1, code:1000, frames:[], size:0, touched:Date.now(),
+    const s={id,presenceId, readyState:1, code:1000, frames:[], size:0, touched:Date.now(),
       get bufferedAmount(){return this.size;},
       send(data) {
         if(this.readyState!==1) return;
-        const bytes=Buffer.from(data);
+        const bytes=Buffer.isBuffer(data)?data:ArrayBuffer.isView(data)?
+          Buffer.from(data.buffer,data.byteOffset,data.byteLength):Buffer.from(data);
         if(bytes.length>65552 || this.size+bytes.length+4>1048576 || queued+bytes.length+4>12582912) {
           drop(this); close(this,1011); return;
         }
@@ -216,7 +230,7 @@ function makeHttpRelay(lobby, origin) {
     if(action==='open' && post) {
       if(sessions.size>=96 || lobby.sockets.size>=192) { reject(503); return true; }
       req.resume();
-      const s=create();
+      const s=create(req.headers['x-hibiki-presence']);
       res.setHeader('Content-Type','text/plain');
       res.end(s.id); return true;
     }
@@ -383,6 +397,7 @@ function probe(url) {
 }
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0];
+  if (onlineHandler(presence,origin,req,res,path)) return;
   if (httpRelay(req,res,path)) return;
   if (path === '/relay-health') {
     res.setHeader('Content-Type', 'application/json');
@@ -411,7 +426,8 @@ const server = createServer((req, res) => {
   res.setHeader('Content-Length', body.length);
   res.end(req.method === 'HEAD' ? undefined : body);
 });
-const lobby = new Lobby();
+const presence = new OnlinePresence();
+const lobby = new Lobby((socket,room)=>presence.authorize(socket.presenceId,room));
 const httpRelay = makeHttpRelay(lobby,origin);
 const ws = new WebSocketServer({noServer:true, maxPayload:65552, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {

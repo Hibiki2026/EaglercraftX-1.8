@@ -10,10 +10,65 @@ export function installTouchFilter() {
   };
 }
 
+// Discover only the GUI's shallow button list at screen transitions. The
+// u53 runtime uses Java strings and Java arrays wrapped in a data property.
+// Do not scan the world, entities, or render loop, or depend on button coordinates.
+export function onlineMenuDetails(screen,client){
+  if(!screen)return null;
+  const strType=$rt_str('')?.constructor;
+  function string(value){
+    if(typeof value==='string')return value;
+    if(value&&value.constructor===strType)try{return $rt_ustr(value);}catch{}
+    return '';
+  }
+  const candidates=new Set();
+  const fields=Object.values(screen).slice(0,80);
+  function addArray(value){
+    const list=Array.isArray(value)?value:Array.isArray(value?.data)?value.data:null;
+    if(list)for(let i=0;i<Math.min(list.length,80);i++)if(list[i]&&typeof list[i]==='object')candidates.add(list[i]);
+  }
+  for(const field of fields){
+    if(!field||typeof field!=='object'||field===client)continue;
+    candidates.add(field);addArray(field);
+    for(const nested of Object.values(field).slice(0,32))addArray(nested);
+  }
+  const labels=[];
+  for(const candidate of candidates){
+    const fields=Object.entries(candidate).slice(0,40);
+    // Buttons have position, dimensions and ID; don't mistake a menu title
+    // or a server list's address/name for a clickable control.
+    if(fields.filter(([,v])=>typeof v==='number'&&Number.isFinite(v)).length<4)continue;
+    for(const [key,value] of fields){
+      const label=string(value);
+      if(!label||label.length>100)continue;
+      labels.push(label);
+      const multiplayer=label.match(/^(マルチプレイ(?:ヤー)?|Multiplayer)(?:\s*[（(](?:オンライン|Online)\s*\d+(?:人)?[）)])?$/i);
+      if(multiplayer){
+        const base=multiplayer[1],native=typeof value==='string';
+        return {kind:'title',setCount(count){
+          if(client.gG!==screen)return false;
+          const current=string(candidate[key]);
+          if(!current||!current.startsWith(base))return false;
+          const ja=/^マルチ/.test(base);
+          const text=Number.isSafeInteger(count)&&count>=0?
+            base+(ja?'（オンライン '+count+'人）':' (Online '+count+')'):base;
+          candidate[key]=native?text:$rt_str(text);
+          return true;
+        }};
+      }
+    }
+  }
+  const name=screen.constructor?.$meta?.name||'';
+  if(/Gui(?:Multiplayer|ScreenServerList|ScreenAddServer|ScreenDirectConnect)/.test(name)||
+    labels.some(label=>/^(?:サーバーを追加|サーバーに接続|サーバーに参加|ダイレクト接続|直接接続|共有ワールドに参加|Join Server|Add Server|Direct Connect|Join Shared World)$/i.test(label)))
+    return {kind:'multiplayer'};
+  return null;
+}
+
 // Only the exact signed u53 build has these screen, world and text-field names.
 // Gv6 finishes initGui here, even when the game's screenChanged plugin is off.
 // This callback runs on screen changes, never on the render or server tick.
-export function screenChanged(client) {
+export function screenChanged(client,detectOnlineMenu) {
   if (typeof window === 'undefined') return;
   const screen = client.gG;
   const inWorld = !!(client.dv && client.bP);
@@ -27,7 +82,10 @@ export function screenChanged(client) {
     // Force the client to reselect controls even between two GUI screens.
     K2O = null;
   }
-  const detail = {view};
+  const detail = {view,inWorld};
+  if(!inWorld&&typeof detectOnlineMenu==='function')try{
+    detail.onlineMenu=detectOnlineMenu(screen,client);
+  }catch{} // A menu variant must never interfere with GUI or Japanese input.
   if (view === 'chat' || view === 'inventory') {
     // The same transition used by the game's Back action. Never type E in
     // creative search or submit a draft as a way to dismiss the keyboard.
@@ -78,7 +136,7 @@ export function inputScript(page) {
   // UTF-8 byte offset before l=HGf.bFB;b=a.gG; and before all terrain edits.
   const start = 639805, pos = 642971;
   const filter = '(' + installTouchFilter.toString() + ')();';
-  const hook = 'try{(' + screenChanged.toString() + ')(a);}catch(lbError){console.warn("Chat UI",lbError);}';
+  const hook = 'try{(' + screenChanged.toString() + ')(a,(' + onlineMenuDetails.toString() + '));}catch(lbError){console.warn("Chat UI",lbError);}';
   return 'new Blob([scriptBlob.slice(0,' + start + '),' + JSON.stringify(filter) +
     ',scriptBlob.slice(' + start + ',' + pos + '),' + JSON.stringify(hook) +
     ',scriptBlob.slice(' + pos + ')],{type:scriptBlob.type})';

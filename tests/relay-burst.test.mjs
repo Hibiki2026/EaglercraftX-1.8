@@ -58,3 +58,25 @@ test('browser yields during expensive packet bursts without dropping or reorderi
   assert.deepEqual(seen,[1,2,3]);
   assert.equal(yields,2);
 });
+
+test('host presence follows the actual relay hello and socket closure',async()=>{
+  class Socket{}
+  class Close extends Event{constructor(type,options){super(type);Object.assign(this,options);}}
+  const window=new EventTarget();window.WebSocket=Socket;window.__lbPresenceId='a'.repeat(32);
+  const links=[],requests=[];
+  window.addEventListener('lb-online-link',e=>links.push(e.detail.active));
+  const frame=Uint8Array.from([0,0,0,11,0,1,1,7,...Buffer.from('ABCDEFG')]);
+  const context={window,location:new URL('https://example.test/play/'),URL,EventTarget,Event,CustomEvent,
+    MessageEvent,CloseEvent:Close,DOMException,ArrayBuffer,DataView,Uint8Array,Blob,TextDecoder,
+    AbortController,performance,setTimeout,clearTimeout,fetch:async(url,opts)=>{
+      requests.push([url,opts.headers]);
+      const bytes=url.endsWith('open')?new TextEncoder().encode('1'.repeat(48)):frame;
+      return {ok:true,arrayBuffer:async()=>bytes.buffer,headers:{get:()=>url.endsWith('poll')?'1000':null}};
+    }};
+  runInNewContext(part('function relayClient()', 'function makeHttpRelay(')+'\nrelayClient();',context);
+  const socket=new window.WebSocket('wss://example.test/relay/');
+  socket.binaryType='arraybuffer';
+  await new Promise(resolve=>socket.addEventListener('close',resolve));
+  assert.deepEqual(links,[true,false]);
+  assert.equal(requests[0][1]['X-Hibiki-Presence'],window.__lbPresenceId);
+});

@@ -33,9 +33,9 @@ test('HUD keeps CSS resolution on desktop; touch tablets use a stable modest cap
   assert.equal(ratio(1920,1080,0.9),0.9);
   assert.ok(ratio(1440,900,1,'?quality=low')<0.54);
   const ipad=ratio(1024,768,2,'',5);
-  assert.ok(ipad>=0.8 && ipad<0.85);
+  assert.ok(ipad>=0.65 && ipad<0.70);
   assert.equal(ratio(768,1024,2,'',5),ipad);
-  assert.equal(ratio(1366,1024,2,'',5),0.8);
+  assert.equal(ratio(1366,1024,2,'',5),0.65);
   assert.equal(ratio(1024,768,2,'?quality=sharp',5),1);
   assert.equal(ratio(1024,768,2,'?quality=native',5),2);
   assert.equal(ratio(320,568,3,'',5),1.5);
@@ -46,7 +46,7 @@ test('only the game WebGL context switches to synchronized presentation',()=>{
   const original=Canvas.prototype.getContext;
   const opts={};
   const window={HTMLCanvasElement:Canvas,eaglercraftXOptsHints:opts};
-  runInNewContext(read('relay/config.js'),{window,location:{protocol:'https:',pathname:'/play/',host:'test',search:''}});
+  runInNewContext(read('relay/config.js'),{window,URLSearchParams,location:{protocol:'https:',pathname:'/play/',host:'test',search:''}});
   const input={powerPreference:'high-performance',desynchronized:true,alpha:false};
   assert.equal(new Canvas().getContext('2d',input),input);
   const gl=new Canvas().getContext('webgl2',input);
@@ -54,6 +54,17 @@ test('only the game WebGL context switches to synchronized presentation',()=>{
   assert.equal(gl.alpha,false);
   assert.equal(opts.finishOnSwap,false);
   assert.equal(Canvas.prototype.getContext,original);
+});
+test('tablet disables only redundant default MSAA; native and sharp keep it',()=>{
+  for(const quality of ['', '?quality=native', '?quality=sharp']){
+    class Canvas {getContext(type,opts){return opts;}}
+    const window={HTMLCanvasElement:Canvas,eaglercraftXOptsHints:{}};
+    runInNewContext(read('relay/config.js'),{window,navigator:{maxTouchPoints:5},URLSearchParams,
+      location:{protocol:'https:',pathname:'/play/',host:'test',search:quality}});
+    const input={powerPreference:'high-performance',desynchronized:true,antialias:true};
+    assert.equal(new Canvas().getContext('2d',input).antialias,true);
+    assert.equal(new Canvas().getContext('webgl2',input).antialias,quality!=='');
+  }
 });
 
 test('slow movement never changes resolution',()=>{

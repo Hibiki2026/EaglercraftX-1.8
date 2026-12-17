@@ -25,7 +25,7 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   // render nearly a million pixels per frame even after the Retina cap.
   // Choose once at startup; keep a readable HUD and stable input coordinates.
   const largeTouch=typeof navigator!=='undefined' && navigator.maxTouchPoints>1 && short>=600;
-  const tablet=Math.max(floor,0.8,Math.min(1,Math.sqrt(550000/Math.max(1,innerWidth*innerHeight))));
+  const tablet=Math.max(floor,0.65,Math.min(0.85,Math.sqrt(380000/Math.max(1,innerWidth*innerHeight))));
   const ratio=Math.min(native,quality==='low'?low:quality==='sharp'?Math.max(1,floor):
     largeTouch?tablet:Math.max(1,floor));
   if(ratio<native){
@@ -96,7 +96,12 @@ function trackWorldFrames(gl){
   function synchronized(type,attributes,...rest) {
     if (/^(?:webgl2?|experimental-webgl)$/.test(type) &&
         attributes?.desynchronized===true && attributes.powerPreference==='high-performance') {
-      const gl=original.call(this,type,{...attributes,desynchronized:false},...rest);
+      const quality=new URLSearchParams(location.search).get('quality');
+      // The engine presents its own framebuffer; don't allocate a redundant
+      // multisampled default framebuffer on memory-constrained touch devices.
+      const lightweight=typeof navigator!=='undefined' && navigator.maxTouchPoints>1 &&
+        quality!=='native' && quality!=='sharp';
+      const gl=original.call(this,type,{...attributes,desynchronized:false,...(lightweight?{antialias:false}:{})},...rest);
       if(gl && proto.getContext===synchronized) proto.getContext=original;
       trackWorldFrames(gl);
       return gl;

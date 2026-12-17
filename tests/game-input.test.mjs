@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {runInNewContext, Script} from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {inputScript, screenChanged, installTouchFilter} from '../relay/game-input.mjs';
+import {inputScript, screenChanged, installTouchFilter, onlineMenuDetails} from '../relay/game-input.mjs';
 
 test('the screen callback runs only on the supported client at its screen-change boundary',async () => {
   const page = readFileSync('index.html','utf8');
@@ -15,8 +15,27 @@ test('the screen callback runs only on the supported client at its screen-change
   const code = inputScript(page);
   assert.match(code,/screenChanged/);
   const blob = runInNewContext(code,{Blob,scriptBlob:new Blob([bytes])});
-  const text = await blob.slice(0,650000).text();
+  const text = await blob.slice(0,680000).text();
   new Script(text.slice(text.indexOf('function Gv6('),text.indexOf('function EOD(')));
+});
+
+test('online count goes into the actual multiplayer button, not other buttons',()=>{
+  class JString{constructor(s){this.s=s;}}
+  const env={$rt_str:s=>new JString(s),$rt_ustr:v=>v.s};
+  const detect=runInNewContext('('+onlineMenuDetails+')',env);
+  const button=s=>({x:1,y:2,width:200,height:20,id:1,text:new JString(s)});
+  const single=button('シングルプレイ'),multi=button('マルチプレイ');
+  const screen={buttons:{javaArray:{data:[single,multi,null]}}},client={gG:screen};
+  const menu=detect(screen,client);
+  assert.equal(menu.kind,'title');
+  assert.equal(menu.setCount(27),true);assert.equal(multi.text.s,'マルチプレイ（オンライン 27人）');
+  assert.equal(single.text.s,'シングルプレイ');
+  assert.equal(detect(screen,client).setCount(28),true);assert.equal(multi.text.s,'マルチプレイ（オンライン 28人）');
+  assert.equal(menu.setCount(null),true);assert.equal(multi.text.s,'マルチプレイ');
+  client.gG={};assert.equal(menu.setCount(30),false);
+  const choice={buttons:{data:[button('サーバーを追加'),button('キャンセル')]}};
+  assert.equal(detect(choice,{gG:choice}).kind,'multiplayer');
+  assert.equal(detect({buttons:{data:[button('設定')] }},{}),null);
 });
 
 function game() {

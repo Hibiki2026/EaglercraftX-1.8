@@ -1,12 +1,13 @@
 import {inputScript} from './game-input.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 // Verify the real signed bundle offsets before deploying an optimized client.
 // Run serially to limit build-time memory on small instances.
 execFileSync(process.execPath, ['--test', '--test-concurrency=1',
   'tests/chappy-core.test.mjs', 'tests/touch-display.test.mjs',
-  'tests/terrain.test.mjs', 'tests/relay-burst.test.mjs'], {stdio:'inherit'});
+  'tests/terrain.test.mjs', 'tests/relay-burst.test.mjs', 'tests/online.test.mjs',
+  'tests/game-input.test.mjs'], {stdio:'inherit'});
 
 // Adapt only the dedicated site's launcher, keeping the offline file and its
 // signed payload intact. Fail the build if an upstream launcher changes.
@@ -40,6 +41,7 @@ replaceOnce('</head>', '<script>\n' + readFileSync('relay/light.js','utf8') + '\
 replaceOnce('</head>', '<script>\n' + theme + '\n</script>\n</head>');
 const companion = readFileSync('relay/chappy.js', 'utf8');
 const touchDisplay = readFileSync('relay/touch-display.js', 'utf8');
+replaceOnce('</head>', '<script>\n' + readFileSync('relay/online.js','utf8') + '\n</script>\n</head>');
 replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n<script>\n' + touchDisplay + '\n</script>\n</head>');
 // Stream the interactive launcher before the large embedded resources.
 const countdown = readFileSync('relay/countdown.html','utf8');
@@ -62,4 +64,6 @@ section('    payloadPromise.catch(function(error)', '  }\n  if (document.readySt
         '    launch(new URLSearchParams(location.search).get("boot")==="1");\n');
 mkdirSync('dist/play', {recursive:true});
 writeFileSync('dist/play/index.html', page);
-copyFileSync('relay/home.html', 'dist/index.html');
+const home=readFileSync('relay/home.html','utf8');
+if(!home.includes('</head>'))throw Error('Missing home head');
+writeFileSync('dist/index.html',home.replace('</head>','<script>\n'+readFileSync('relay/online.js','utf8')+'\n</script>\n</head>'));

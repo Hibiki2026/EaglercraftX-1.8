@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {Script,runInNewContext} from 'node:vm';
-import {terrainLoader,terrainEdits,lbSection,lbAdvance,lbTerrainBudget} from '../relay/terrain.mjs';
+import {terrainLoader,terrainEdits,lbSection,lbAdvance,lbTerrainBudget,lbWordView} from '../relay/terrain.mjs';
 
 test('u53 edits match exact decoded bytes and produce valid JavaScript',async()=>{
   const data=readFileSync('index.html','utf8').match(/id="eaglercraftXClientBundle">[^,]+,([^<]+)/);
@@ -68,8 +68,19 @@ test('air skip preserves all occupied positions and ordering including negative 
       ids[i]=stride && i%stride===0?65535:0;
       if(ids[i])expected.push([x-32,y+48,z-16]);
     }
-    const it={lbIds:ids,lbIndex:0,a5u:{},a4F:{cXj:origin}};
+    const it={lbIds:ids,lbWords:lbWordView(ids),lbIndex:0,a5u:{},a4F:{cXj:origin}};
     while(lbAdvance(it))seen.push([it.a5u.k,it.a5u.u,it.a5u.m]);
     assert.deepEqual(seen,expected);
   }
+});
+test('paired empty-block scan never skips odd blocks or caches stale values',()=>{
+  const ids=new Int16Array(4096),words=lbWordView(ids),origin={k:0,u:0,m:0};
+  const it={lbIds:ids,lbWords:words,lbIndex:0,a5u:{},a4F:{cXj:origin}};
+  ids[3]=-1;ids[511]=18;
+  assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:3,u:0,m:0});
+  ids[4]=8;assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:4,u:0,m:0});
+  assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:15,u:1,m:15});
+  assert.equal(lbAdvance(it),0);
+  assert.equal(lbWordView(new Uint16Array(new ArrayBuffer(8194),2,4096)),null);
+  assert.equal(lbWordView(new Array(4096).fill(0)),null);
 });

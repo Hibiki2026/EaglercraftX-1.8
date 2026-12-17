@@ -42,9 +42,10 @@ function withTicket(payload, ticket) {
 // Socket metadata is small enough for the Workers hibernation API. Node uses
 // the same state machine and drops all state when the process exits.
 export class Lobby {
-  constructor() {
+  constructor(onOnline = () => {}) {
     this.sockets = new Map();
     this.timers = new Map();
+    this.onOnline = onOnline;
   }
   attach(socket, state = {role:'new', until:Date.now() + 8000}) {
     this.sockets.set(socket, state);
@@ -117,6 +118,7 @@ export class Lobby {
       let code;
       do { code = randomId(7); } while (this.find('host', code));
       this.attach(socket, {role:'host', code, nativeOnly});
+      this.onOnline(socket,code);
       send(socket, [0, 1, 1, ...short(code)]);
       return send(socket, ice);
     }
@@ -164,6 +166,7 @@ export class Lobby {
     let payload = data.subarray(2 + size);
     if (!hostSide && (type === 5 || type === 6)) {
       if (payload.length || (type === 5 && peer.step !== 4)) return invalid(socket);
+      if(type===5)this.onOnline(guest,peer.code);
       send(host, [type, ...short(peer.id)]);
       this.attach(guest, {role:'done'});
       return guest.close(1000, 'Finished');
