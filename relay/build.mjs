@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 execFileSync(process.execPath, ['--test', '--test-concurrency=1',
   'tests/chappy-core.test.mjs', 'tests/touch-display.test.mjs',
   'tests/terrain.test.mjs', 'tests/relay-burst.test.mjs', 'tests/online.test.mjs',
-  'tests/game-input.test.mjs'], {stdio:'inherit'});
+  'tests/game-input.test.mjs', 'tests/invites.test.mjs'], {stdio:'inherit'});
 
 // Adapt only the dedicated site's launcher, keeping the offline file and its
 // signed payload intact. Fail the build if an upstream launcher changes.
@@ -41,7 +41,8 @@ replaceOnce('</head>', '<script>\n' + readFileSync('relay/light.js','utf8') + '\
 replaceOnce('</head>', '<script>\n' + theme + '\n</script>\n</head>');
 const companion = readFileSync('relay/chappy.js', 'utf8');
 const touchDisplay = readFileSync('relay/touch-display.js', 'utf8');
-replaceOnce('</head>', '<script>\n' + readFileSync('relay/online.js','utf8') + '\n</script>\n</head>');
+const onlineUI = '<script>\n'+readFileSync('relay/invites.js','utf8')+'\n</script>\n<script>\n'+readFileSync('relay/online.js','utf8')+'\n</script>\n';
+replaceOnce('</head>', onlineUI+'</head>');
 replaceOnce('</head>', '<script>\n' + transport + '\n</script>\n<script>\n' + companion + '\n</script>\n<script>\n' + touchDisplay + '\n</script>\n</head>');
 // Stream the interactive launcher before the large embedded resources.
 const countdown = readFileSync('relay/countdown.html','utf8');
@@ -66,4 +67,4 @@ mkdirSync('dist/play', {recursive:true});
 writeFileSync('dist/play/index.html', page);
 const home=readFileSync('relay/home.html','utf8');
 if(!home.includes('</head>'))throw Error('Missing home head');
-writeFileSync('dist/index.html',home.replace('</head>','<script>\n'+readFileSync('relay/online.js','utf8')+'\n</script>\n</head>'));
+writeFileSync('dist/index.html',home.replace('</head>',()=>onlineUI+'</head>'));

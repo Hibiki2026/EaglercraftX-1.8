@@ -80,7 +80,7 @@ test('home and title count immediately, and room changes reuse the site heartbea
   const window=new EventTarget();window.crypto={getRandomValues:v=>v.fill(10)};
   const badges=[],requests=[],schedules=[];
   const document={createElement:()=>({style:{}}),body:{append:v=>badges.push(v)}};
-  const context={window,document,location:{pathname:'/play/'},Uint8Array,
+  const context={window,document,location:{pathname:'/play/'},Uint8Array,CustomEvent,
     setTimeout:(fn,delay)=>{schedules.push({fn,delay});return schedules.length;},clearTimeout(){},
     fetch:async(path,opts)=>{requests.push([path,opts]);return {ok:true,json:async()=>({site:7,total:4,room:opts.headers['X-Hibiki-Room-Active']==='1'?2:0})};}};
   runInNewContext(readFileSync('relay/online.js','utf8'),context);

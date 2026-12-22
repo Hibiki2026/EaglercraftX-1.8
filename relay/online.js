@@ -13,6 +13,7 @@
   const links=new Set();
   let inWorld=false,roomActive=false,started=false,pageGone=false,busy=false,pending=false;
   let seq=0,timer=null,epoch=0,badge=null,lastSite=null,lastRoom=0,view=null,menu=null;
+  let wantsList=false,inviteAction=null;
   function show(label){
     if(!badge){
       badge=document.createElement('div');
@@ -41,19 +42,22 @@
     // menu variants) uses the compact non-interactive top-right badge.
     show(lastSite===null?'● オンライン人数を確認中…':'● オンライン '+lastSite+'人');
   }
-  function request(path){
+  function request(path,action=null,list=false){
     return fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:path==='/online-leave',
       headers:{'X-Hibiki-Presence':id,'X-Hibiki-Browser':browser,
-        'X-Hibiki-Presence-Seq':String(++seq),'X-Hibiki-Room-Active':roomActive?'1':'0'}});
+        'X-Hibiki-Presence-Seq':String(++seq),'X-Hibiki-Room-Active':roomActive?'1':'0',
+        'X-Hibiki-Invites':'1',...(list?{'X-Hibiki-Invite-List':'1'}:{}),
+        ...(action?{'X-Hibiki-Invite-Action':action.action,'X-Hibiki-Invite-Target':action.target}:{})}});
   }
   async function refresh(){
     if(!started||pageGone)return;
     clearTimeout(timer);
     if(busy){pending=true;return;}
     busy=true;pending=false;
-    const current=epoch,requestedRoom=roomActive;
+    const current=epoch,requestedRoom=roomActive,action=inviteAction;
+    inviteAction=null;
     try{
-      const res=await request('/online-presence');
+      const res=await request('/online-presence',action,wantsList);
       if(!res.ok)throw Error('presence');
       const count=await res.json();
       if(!Number.isSafeInteger(count.site)||count.site<1||!Number.isSafeInteger(count.room)||count.room<0)throw Error('count');
@@ -61,9 +65,13 @@
         lastSite=count.site;
         lastRoom=requestedRoom&&roomActive?count.room:0;
         redraw();
+        window.dispatchEvent(new CustomEvent('lb-invite-update',{detail:{...count,action:action?.action}}));
       }
     }catch{
-      if(!pageGone&&current===epoch){lastSite=null;lastRoom=0;redraw();}
+      if(!pageGone&&current===epoch){
+        lastSite=null;lastRoom=0;redraw();
+        window.dispatchEvent(new CustomEvent('lb-invite-update',{detail:{failed:true,action:action?.action}}));
+      }
     }finally{
       busy=false;
       if(!pageGone&&started){
@@ -85,6 +93,17 @@
     redraw();
     refresh();
   }
+  window.addEventListener('lb-invite-request',({detail})=>{
+    if(!detail||pageGone)return;
+    if(typeof detail.list==='boolean'){
+      wantsList=detail.list;
+      if(wantsList)refresh();
+    }
+    if(detail.action&&typeof detail.target==='string'&&!inviteAction){
+      inviteAction={action:detail.action,target:detail.target};
+      refresh();
+    }
+  });
   window.addEventListener('lb-online-link',({detail})=>{
     if(detail.active)links.add(detail.link);else links.delete(detail.link);
     reconcile();
@@ -95,7 +114,7 @@
   });
   window.addEventListener('pagehide',()=>{
     if(pageGone)return;
-    pageGone=true;epoch++;pending=false;clearTimeout(timer);
+    pageGone=true;epoch++;pending=false;inviteAction=null;clearTimeout(timer);
     if(badge)badge.hidden=true;
     if(started)request('/online-leave').catch(()=>{});
   });

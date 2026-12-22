@@ -427,7 +427,7 @@ const server = createServer((req, res) => {
   res.end(req.method === 'HEAD' ? undefined : body);
 });
 const presence = new OnlinePresence();
-const lobby = new Lobby((socket,room)=>presence.authorize(socket.presenceId,room));
+const lobby = new Lobby((socket,room)=>presence.authorize(socket.presenceId,room,lobby.sockets.get(socket)?.role==='host'));
 const httpRelay = makeHttpRelay(lobby,origin);
 const ws = new WebSocketServer({noServer:true, maxPayload:65552, perMessageDeflate:false});
 server.on('upgrade', (req, socket, head) => {
