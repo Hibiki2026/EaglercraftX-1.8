@@ -20,6 +20,15 @@ export function lbAdvance(it){
     // instead of decoding 3 coordinates for every empty block.
     const end=(n|15)+1;
     let index=((n&240)<<4)|((n>>4)&240)|(n&15);
+    // A fully empty X row occupies eight aligned words. Skip all 16
+    // blocks at once without an allocation, occupancy cache or geometry change.
+    if(words && (n&15)===0){
+      const i=index>>>1;
+      if((words[i]|words[i+1]|words[i+2]|words[i+3]|
+          words[i+4]|words[i+5]|words[i+6]|words[i+7])===0){
+        n=end;continue;
+      }
+    }
     while(n<end && ids[index]===0){
       // An aligned 32-bit word containing two zero IDs is two empty blocks.
       // The view shares the section's memory; no copy or stale occupancy cache.

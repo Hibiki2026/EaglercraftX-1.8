@@ -8,7 +8,8 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   window.eaglercraftXOptsHints.checkRelaysForUpdates = false;
 }
 
-// Keep input and canvas coordinates on the same scale. No per-frame resizing.
+// Keep input and canvas coordinates on the same scale. Only auto tablets can
+// change resolution, after sustained frame-rate evidence and between touches.
 (() => {
   const native=window.devicePixelRatio;
   if (!native) return;
@@ -23,16 +24,55 @@ if (/^https?:$/.test(location.protocol) && /^\/play\/(index\.html)?$/.test(locat
   const low=Math.max(floor,Math.min(0.6,scale));
   // Large touch screens (including iPadOS desktop-mode Safari) otherwise
   // render nearly a million pixels per frame even after the Retina cap.
-  // Choose once at startup; keep a readable HUD and stable input coordinates.
+  // Start at the previous safe cap; recover sharper rendering when the GPU allows it.
   const largeTouch=typeof navigator!=='undefined' && navigator.maxTouchPoints>1 && short>=600;
   const tablet=Math.max(floor,0.65,Math.min(0.85,Math.sqrt(380000/Math.max(1,innerWidth*innerHeight))));
   const ratio=Math.min(native,quality==='low'?low:quality==='sharp'?Math.max(1,floor):
     largeTouch?tablet:Math.max(1,floor));
   if(ratio<native){
-    try { Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio}); }
-    catch {} // Browser-managed resolution.
+    try {
+      if(largeTouch && !quality && ratio<Math.min(1,native)){
+        let current=ratio,inPlay=false,touches=0;
+        Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:()=>current});
+        const sample=tabletResolutionPacer(ratio,Math.min(1,native),value=>{current=value;});
+        window.__lbSampleResolution=(now,visible)=>sample(now,visible&&inPlay,touches===0);
+        window.addEventListener?.('lb-game-view',({detail})=>{inPlay=detail?.view==='play'&&detail.inWorld;});
+        for(const type of ['touchstart','touchend','touchcancel'])
+          window.addEventListener?.(type,e=>{touches=e.touches.length;},{capture:true,passive:true});
+      }else Object.defineProperty(window,'devicePixelRatio',{configurable:true,value:ratio});
+    } catch {} // Browser-managed resolution.
   }
 })();
+
+// Hysteresis avoids resizing the engine framebuffer repeatedly. Never go below
+// the old tablet cap: a CPU/terrain stall should not make the HUD unreadable.
+// A failed higher-resolution trial requires 30s before another attempt.
+function tabletResolutionPacer(initial,max,publish){
+  let ratio=initial,last=null,average=1000/60,good=0,bad=0,lastChange=-Infinity,retryAt=-Infinity;
+  return (now,active=true,canResize=true)=>{
+    if(!active || !Number.isFinite(now) || (last!==null && now-last>250)){
+      last=null; average=1000/60; good=bad=0; return;
+    }
+    if(last===null){last=now;return;}
+    const elapsed=now-last;
+    if(elapsed<5)return;
+    last=now;
+    average+=(elapsed-average)*0.09;
+    good=average<=19.3?good+elapsed:0;
+    bad=average>=29?bad+elapsed:0;
+    if(!canResize || now-lastChange<6000)return;
+    let next=ratio;
+    if(bad>=3000 && ratio>initial){
+      next=Math.max(initial,ratio-0.10);
+      retryAt=now+30000;
+    }else if(good>=9000 && now>=retryAt && ratio<max){
+      next=Math.min(max,ratio+0.08);
+    }
+    if(next!==ratio){
+      ratio=next; lastChange=now; good=bad=0; publish(ratio);
+    }
+  };
+}
 
 // Measure the actual presentation cadence, not a second animation loop.
 // A single large mesh is always allowed to finish. Only the budget for
@@ -78,8 +118,11 @@ function trackWorldFrames(gl){
        arguments[2]===arguments[6] && arguments[3]===arguments[7];
     if(present){
       if(discard)gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER,depth);
-      if(pace && typeof performance!=='undefined')
-        pace(performance.now(),typeof document==='undefined'||!document.hidden);
+      if(pace && typeof performance!=='undefined'){
+        const now=performance.now(),visible=typeof document==='undefined'||!document.hidden;
+        pace(now,visible);
+        window.__lbSampleResolution?.(now,visible);
+      }
     }
     return blit.apply(this,arguments);
   };

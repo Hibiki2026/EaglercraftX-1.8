@@ -117,3 +117,39 @@ test('actual presentation cadence backs off during stalls and recovers terrain t
   assert.equal(samples.at(-1),5);
   assert.ok(samples.every(n=>n>=3.5&&n<=8));
 });
+
+test('automatic tablet resolution sharpens gradually only during world play, without resizing under touch',()=>{
+  let now=0;
+  const events={};
+  const window={devicePixelRatio:2,eaglercraftXOptsHints:{},
+    addEventListener:(type,fn)=>events[type]=fn};
+  runInNewContext(read('relay/config.js'),{window,innerWidth:1366,innerHeight:1024,URLSearchParams,
+    navigator:{maxTouchPoints:5},location:{protocol:'https:',pathname:'/play/',host:'test',search:''}});
+  const initial=window.devicePixelRatio;
+  const frames=(n,ms,visible=true)=>{while(n--)window.__lbSampleResolution(now+=ms,visible);};
+  frames(720,1000/60);
+  assert.equal(window.devicePixelRatio,initial);
+  events['lb-game-view']({detail:{view:'play',inWorld:true}});
+  events.touchstart({touches:[{}]});
+  frames(720,1000/60);
+  assert.equal(window.devicePixelRatio,initial);
+  events.touchend({touches:[]});
+  frames(2,1000/60);
+  assert.ok(window.devicePixelRatio>initial);
+  const trial=window.devicePixelRatio;
+  frames(90,40);
+  assert.equal(window.devicePixelRatio,trial); // resize cooldown
+  frames(80,40);
+  assert.equal(window.devicePixelRatio,initial);
+  frames(1000,1000/60);
+  assert.equal(window.devicePixelRatio,initial); // failed-trial cooldown
+  frames(1200,1000/60);
+  assert.ok(window.devicePixelRatio>initial);
+  frames(3000,1000/60);
+  assert.equal(window.devicePixelRatio,1);
+  frames(1200,1000/60,false);
+  assert.equal(window.devicePixelRatio,1);
+  events['lb-game-view']({detail:{view:'menu',inWorld:false}});
+  frames(600,40);
+  assert.equal(window.devicePixelRatio,1);
+});

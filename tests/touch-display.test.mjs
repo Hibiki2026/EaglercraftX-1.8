@@ -64,3 +64,21 @@ test('terrain profile updates old defaults once while preserving other settings'
   run();
   assert.match(unpack(store.get(key)),/renderDistance:2/);
 });
+
+test('texture mipmaps migrate once, respect explicit low/native and preserve positive custom levels',()=>{
+  const source=readFileSync(new URL('../relay/touch-display.js',import.meta.url),'utf8');
+  const key='_eaglercraftX.g';
+  for(const [old,expected] of [[0,2],[1,1],[4,4]]){
+    const store=new Map([[key,pack('lang:ja_JP\nmipmapLevels:'+old+'\n')],['hibiki.terrain.v1','1']]);
+    const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+    const run=search=>runInNewContext(source,{window:{localStorage,pako:{inflate:codec.inflate},eaglercraftXOptsHints:{finishOnSwap:false}},
+      location:{pathname:'/play/',search},navigator:{maxTouchPoints:0},URLSearchParams,atob,btoa});
+    for(const explicit of ['?quality=native','?quality=low']){
+      run(explicit);assert.match(unpack(store.get(key)),new RegExp('mipmapLevels:'+old+'\\n'));
+      assert.equal(store.get('hibiki.sharperTextures.v1'),undefined);
+    }
+    run('');assert.match(unpack(store.get(key)),new RegExp('mipmapLevels:'+expected+'\\n'));
+    store.set(key,pack('lang:ja_JP\nmipmapLevels:0\n'));run('');
+    assert.match(unpack(store.get(key)),/mipmapLevels:0\n/);
+  }
+});

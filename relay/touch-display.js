@@ -35,10 +35,14 @@
     const fastLook=window.eaglercraftXOptsHints?.finishOnSwap===false && store.getItem(lookMarker)!=='1';
     const terrain=window.eaglercraftXOptsHints?.finishOnSwap===false &&
       store.getItem('hibiki.terrain.v1')!=='1' && new URLSearchParams(location.search).get('quality')!=='native';
+    const quality=new URLSearchParams(location.search).get('quality');
+    const textureMarker='hibiki.sharperTextures.v1';
+    const sharper=window.eaglercraftXOptsHints?.finishOnSwap===false &&
+      store.getItem(textureMarker)!=='1' && quality!=='native' && quality!=='low';
     // The bundled pako has inflate only. Use the same gzip writer as other preferences.
     const controls=new URLSearchParams(location.search).get('controls');
     const pad=controls==='on'||(controls!=='off' && (navigator.maxTouchPoints>0 || window.matchMedia?.('(any-pointer: coarse)').matches));
-    if(!pad && !terrain && !languagePending && !tune && !wide && !fastLook) return;
+    if(!pad && !terrain && !languagePending && !tune && !wide && !fastLook && !sharper) return;
     const key=(window.eaglercraftXOptsHints?.localStorageNamespace || '_eaglercraftX')+'.g';
     const raw=store.getItem(key);
     let text='';
@@ -53,14 +57,15 @@
       if(!/^(?:lang|renderDistance|mouseSensitivity|touchControlOpacity|version|key_key\.forward):/m.test(text) || text.includes('\0')) return;
     }
     let next=languagePending ? text.replace(/^lang:en_US(?=\r?$)/m,'lang:ja_JP') : text;
-    if(pad || terrain || tune || wide || fastLook){
+    if(pad || terrain || tune || wide || fastLook || sharper){
       // Once per profile. Keep smaller distances, quieter particles and lower caps.
       const profile=tune?{renderDistance:2,particles:2,renderClouds:false,entityShadows:false,
         fancyGraphics:false,ao:0,enableDynamicLights:false,shaders:false,
         maxFps:60,enableVsyncEag:true,chunkFix:true,fxaa:0,
         customSkyOF:false,allowBlockAlternatives:false}:{};
       // u53 stores (degrees - 70) / 40. Keep independent of quality changes.
-      if(terrain) Object.assign(profile,{connectedTexturesOF:0,mipmapLevels:0,customItemsOF:false});
+      if(terrain) Object.assign(profile,{connectedTexturesOF:0,mipmapLevels:sharper?2:0,customItemsOF:false});
+      if(sharper) profile.mipmapLevels=2;
       if(pad) profile.touchControlOpacity='0.0';
       if(wide) profile.fov='1.0';
       if(fastLook) profile.mouseSensitivity=0.68;
@@ -71,6 +76,7 @@
         if(old){
           const n=Number(old[1]);
           if(key==='mouseSensitivity' && n>=0.68) continue;
+          if(key==='mipmapLevels' && n>0) continue;
           if(key==='renderDistance' && n===2 || key==='particles' && n===2 ||
              key==='maxFps' && n>=10 && n<60) value=n;
           next=next.replace(pattern,key+':'+value);
@@ -86,6 +92,7 @@
     }
     if(languagePending) store.setItem(marker,'1');
     if(terrain) store.setItem("hibiki.terrain.v1","1");
+    if(sharper) store.setItem(textureMarker,'1');
     if(tune) store.setItem(perfMarker,'1');
     if(wide) store.setItem(fovMarker,'1');
     if(fastLook) store.setItem(lookMarker,'1');

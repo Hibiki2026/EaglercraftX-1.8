@@ -18,7 +18,7 @@ test('stick supports all eight directions and a neutral center',()=>{
 test('sensitivity is raised once and never reduces a higher setting',()=>{
   const js=readFileSync('relay/touch-display.js','utf8');
   for(const [before,after] of [[0.5,0.68],[0.85,0.85]]){
-    const store=new Map([['hibiki.defaultJapanese.v1','1'],['hibiki.smoothFrames.v2','1'],['hibiki.wideView.v1','1'],['hibiki.terrain.v1','1']]);
+    const store=new Map([['hibiki.defaultJapanese.v1','1'],['hibiki.smoothFrames.v2','1'],['hibiki.wideView.v1','1'],['hibiki.terrain.v1','1'],['hibiki.sharperTextures.v1','1']]);
     const key='_eaglercraftX.g';
     const save=n=>store.set(key,gzipSync('mouseSensitivity:'+n+'\nlang:ja_JP\n').toString('base64'));
     const load=()=>gunzipSync(Buffer.from(store.get(key),'base64')).toString();

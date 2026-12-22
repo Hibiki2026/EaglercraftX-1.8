@@ -84,3 +84,17 @@ test('paired empty-block scan never skips odd blocks or caches stale values',()=
   assert.equal(lbWordView(new Uint16Array(new ArrayBuffer(8194),2,4096)),null);
   assert.equal(lbWordView(new Array(4096).fill(0)),null);
 });
+
+test('whole empty row skipping handles every edge of sparse sections and live block changes',()=>{
+  const ids=new Uint16Array(4096),origin={k:0,u:0,m:0};
+  const it={lbIds:ids,lbWords:lbWordView(ids),lbIndex:0,a5u:{},a4F:{cXj:origin}};
+  const points=[[0,0,0],[15,0,2],[0,3,2],[15,15,15]];
+  for(const [x,y,z] of points)ids[y*256+z*16+x]=1;
+  assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:0,u:0,m:0});
+  ids[16]=65535; // a block placed into the next formerly empty row
+  assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:0,u:0,m:1});
+  for(const [x,y,z] of points.slice(1)){
+    assert.equal(lbAdvance(it),1);assert.deepEqual(it.a5u,{k:x,u:y,m:z});
+  }
+  assert.equal(lbAdvance(it),0);
+});
