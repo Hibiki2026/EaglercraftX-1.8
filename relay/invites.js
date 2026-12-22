@@ -5,34 +5,79 @@
   const isGame=location.pathname.startsWith('/play/');
   const errors={offline:'相手は現在オフラインです。',already:'すでに招待しています。少し待ってください。',busy:'招待が混み合っています。少し待ってください。',unavailable:'この招待は終了しました。'};
   let root,open=false,site=0,peers=[],me='',items=[],status='',busy=false;
-  let gameView=null,saveId=null,saving=false,signature='';
+  let gameView=null,intent=null,phase='',signature='';
+  // Only an explicitly accepted, confirmed invitation may auto-join. The
+  // token is session-scoped, not a room code or a public URL parameter.
+  try{const saved=sessionStorage.getItem('hibiki.invite.intent');if(/^[a-f0-9]{32}$/.test(saved||'')){intent=saved;phase='restoring';}}catch{}
+  function remember(id){try{sessionStorage.setItem('hibiki.invite.intent',id);return true;}catch{return false;}}
+  function forget(){intent=null;phase='';try{sessionStorage.removeItem('hibiki.invite.intent');}catch{}}
   const send=(detail)=>window.dispatchEvent(new CustomEvent('lb-invite-request',{detail}));
   function action(kind,id){
     if(busy)return;
     status='';busy=true;send({action:kind,target:id});render();
   }
-  // Same Escape key path as the existing mobile pause control. The native
-  // game owns its save/quit operation; don't reload, unload or discard a world.
-  function openPause(){
-    for(const type of ['keydown','keyup']){
-      const e=new KeyboardEvent(type,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true});
-      for(const k of ['keyCode','which'])if(e[k]!==27)Object.defineProperty(e,k,{value:27});
-      window.dispatchEvent(e);
-    }
-  }
   function finish(id){
-    if(busy)return;
-    if(!isGame||gameView?.inWorld===false){
-      if(isGame&&!['title','multiplayer'].includes(gameView?.onlineMenu?.kind)){status='タイトル画面に戻ってからもう一度押してください。';render();return;}
-      action('ready',id);return;
+    if(busy||['saving','joining','connecting'].includes(phase))return;
+    intent=id;phase='waiting-host';status='';
+    advance();render();
+  }
+  function advance(){
+    if(!intent||busy)return;
+    const item=items.find(i=>i.id===intent&&i.incoming);
+    if(!item)return; // the first heartbeat may not yet have arrived
+    if(!['accepted','ready'].includes(item.state)){forget();status='';return;}
+    if(item.state==='accepted'){
+      if(phase==='restoring'){forget();return;}
+      if(phase==='waiting-host'){
+        if(item.hostReady!==true){status='相手が共有ワールドを開くまで待機中。まだ今のワールドは終了しません。';return;}
+        if(!isGame){phase='saved';}
+        else if(!gameView?.nativeInvite){status='ゲームの読み込みが完了するまで待機中…';return;}
+        else if(gameView.inWorld){
+          const id=intent;phase='saving';status='ワールドを保存して終了しています…';
+          const started=gameView.nativeInvite.save(ok=>{
+            if(intent!==id)return;
+            if(!ok){phase='failed';status='保存・終了を確認できませんでした。ワールドは強制終了していません。';}
+            else{phase='saved';status='保存完了。相手のワールドを確認しています…';advance();}
+            render();
+          });
+          if(!started){phase='failed';status='今の画面から保存を開始できません。ゲーム画面に戻って再試行してください。';}
+          return;
+        }else if(gameView.nativeInvite.canJoin){phase='saved';}
+        else{status='ゲームの終了処理を待っています…';return;}
+      }
+      if(phase==='saved'&&(!isGame||gameView?.nativeInvite?.canJoin)){
+        phase='ready-request';action('ready',item.id);
+      }
+      return;
     }
-    if(gameView?.inWorld!==true){status='ゲームの読み込みが終わるまでお待ちください。';render();return;}
-    saveId=id;saving=true;
-    status='ゲーム内の「セーブしてタイトルへ戻る」または「切断」を押してください。';
-    // Never dismiss chat or text entry automatically. Escape only in gameplay.
-    if(gameView.view==='play')openPause();
-    else if(gameView.view!=='menu')status='今の画面を閉じて、ポーズメニューの「セーブしてタイトルへ戻る」を押してください。';
-    render();
+    // Ready is returned by the server only after the save step. Never join
+    // a different invitation or a newly opened local world automatically.
+    if(phase==='connecting'){
+      if(gameView?.inWorld){const id=intent;forget();status='参加しました！';action('dismiss',id);}
+      else if(gameView?.nativeInvite?.canJoin||gameView?.nativeInvite?.joinFailed){phase='failed';status='接続できませんでした。再参加できます。';}
+      return;
+    }
+    if(['saving','joining','failed'].includes(phase))return;
+    if(!item.room){status='相手の共有ワールドが開くまで待機中…';return;}
+    if(!isGame){
+      if(phase==='navigating')return;
+      if(!remember(item.id)){phase='failed';status='ゲームを開いて参加コードで接続してください。';return;}
+      phase='navigating';location.assign('/play/');return;
+    }
+    if(!gameView?.nativeInvite?.canJoin){
+      status=gameView?.inWorld?'別のワールドをプレイ中です。自動接続は停止しました。':gameView?.nativeInvite?.joinFailed?'ゲーム内の戻るボタンでメニューに戻ると再接続します。':'ゲームの読み込みが完了するまで待機中…';
+      if(gameView?.inWorld)phase='failed';
+      return;
+    }
+    const id=intent;phase='joining';status='相手のワールドに接続しています…';
+    const started=gameView.nativeInvite.join(item.room,ok=>{
+      if(intent!==id)return;
+      if(!ok){phase='failed';status='接続に失敗しました。再参加できます。';}
+      else if(gameView?.inWorld){forget();action('dismiss',id);}
+      else{phase='connecting';status='相手のワールドに接続しています…';}
+      render();
+    });
+    if(!started){phase='failed';status='自動接続を開始できませんでした。';}
   }
   function node(tag,text,cls){
     const e=document.createElement(tag);
@@ -71,7 +116,7 @@
   }
   function render(){
     mount();if(!root)return;
-    const next=JSON.stringify([open,site,open?peers:[],me,items,status,busy,saveId,saving,gameView?.inWorld,gameView?.view,gameView?.onlineMenu?.kind]);
+    const next=JSON.stringify([open,site,open?peers:[],me,items,status,busy,intent,phase,gameView?.inWorld,gameView?.view,gameView?.onlineMenu?.kind]);
     if(next===signature)return;signature=next;
     root.hidden=!(site>1||items.length||open||status);
     root.replaceChildren();
@@ -104,19 +149,21 @@
           button(row,'やらない',()=>action('decline',item.id));
         }else if(item.incoming&&item.state==='accepted'){
           line.append(node('div',item.peer+'と一緒に遊ぶ','lb-invite-title'));
-          if(saving&&saveId===item.id)line.append(node('div','ゲーム内の保存・終了操作を完了してください。'));
+          if(intent===item.id&&!['failed',''].includes(phase))line.append(node('div',phase==='saving'?'保存して終了しています…':phase==='waiting-host'?'共有ワールドが開くまで待機中…':'参加準備中…'));
           else button(row,isGame&&gameView?.inWorld!==false?'保存して終了':'保存して終了（保存不要）',()=>finish(item.id),true);
-          button(row,'やっぱやらない',()=>{saveId=null;saving=false;action('decline',item.id);});
+          button(row,'やっぱやらない',()=>{if(intent===item.id)forget();action('decline',item.id);});
         }else if(item.state==='ready'){
           line.append(node('div',item.incoming?'参加準備完了':item.peer+'の参加準備ができました！','lb-invite-title'));
           if(item.incoming&&item.room){
-            line.append(node('div','参加コード（マルチプレイ → 共有ワールドに参加）'));
-            line.append(node('code',item.room));
-            if(!isGame)line.append(node('div','ゲームを開いて、このコードで参加してください。'));
+            if(intent===item.id&&['joining','connecting','navigating'].includes(phase))line.append(node('div','自動接続中…'));
+            else if(phase==='failed'||intent!==item.id){
+              button(row,'再参加',()=>{intent=item.id;phase='saved';advance();render();},true);
+              line.append(node('code',item.room));
+            }
           }else line.append(node('div',item.incoming?'相手が共有ワールドを開くと参加コードが表示されます。':'共有ワールドを開くと、参加コードが相手に表示されます。'));
-          button(row,'閉じる',()=>action('dismiss',item.id));
+          button(row,'閉じる',()=>{if(intent===item.id)forget();action('dismiss',item.id);});
         }else if(!item.incoming&&['pending','accepted'].includes(item.state)){
-          line.append(node('div',item.peer+(item.state==='accepted'?'が承諾しました。準備中…':'に招待を送りました。'),'lb-invite-title'));
+          line.append(node('div',item.peer+(item.state==='accepted'?'が承諾しました。共有ワールドを開いて待ちましょう。':'に招待を送りました。'),'lb-invite-title'));
           button(row,'招待を取り消す',()=>action('cancel',item.id));
         }else{
           line.append(node('div',item.peer+'：'+({declined:'今回はやらない',cancelled:'招待終了',expired:'招待の期限切れ'}[item.state]||'招待終了')));
@@ -128,28 +175,21 @@
       root.append(card);
     }
   }
-  function maybeReady(){
-    if(!busy&&saving&&saveId&&gameView?.inWorld===false&&['title','multiplayer'].includes(gameView.onlineMenu?.kind)){
-      const id=saveId;saveId=null;saving=false;status='';action('ready',id);
-    }
-  }
   window.addEventListener('lb-invite-update',({detail:d})=>{
     if(d.failed){
-      busy=false;status='招待を確認できません。接続が戻るまでお待ちください。';render();return;
+      busy=false;if(phase==='ready-request')phase='failed';status='招待を確認できません。接続が戻るまでお待ちください。';render();return;
     }
     site=d.site;
     if(Array.isArray(d.peers)){peers=d.peers;me=d.me||'';}
     items=Array.isArray(d.invitations)?d.invitations:[];
-    if(d.action){busy=false;status=d.inviteError?errors[d.inviteError]||'操作できませんでした。':'';}
+    if(d.action){busy=false;status=d.inviteError?errors[d.inviteError]||'操作できませんでした。':'';if(d.action==='ready'&&d.inviteError)phase='failed';}
     else if(status.startsWith('招待を確認できません'))status='';
-    if(saveId&&!items.some(i=>i.id===saveId&&i.state==='accepted')){saveId=null;saving=false;status='';}
-    maybeReady();render();
+    if(intent&&!items.some(i=>i.id===intent&&i.incoming)){forget();status='';}
+    advance();render();
   });
   window.addEventListener('lb-game-view',({detail})=>{
     gameView=detail;
-    // The native screen callback must identify the actual title/server menu.
-    // The transient unloaded world state alone is not proof of completed save.
-    maybeReady();render();
+    advance();render();
   });
   window.addEventListener('pagehide',()=>{if(root)root.hidden=true;});
   window.addEventListener('pageshow',()=>{busy=false;signature='';render();});

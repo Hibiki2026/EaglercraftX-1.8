@@ -80,6 +80,8 @@ export class Invitations {
       if(incoming?item.hideTo:item.hideFrom)continue;
       const peer=incoming?item.from:item.to;
       items.push({id:item.id,incoming,peer:this.person(peer).name,state:item.state,
+        // Don't end the recipient's existing world before the host has a destination.
+        ...(incoming&&item.state==='accepted'?{hostReady:active.has(item.from)&&Boolean(roomFor(item.from))}:{}),
         // Share only an active room code, and only with the consenting recipient.
         ...(incoming&&item.state==='ready'&&active.has(item.from)?{room:roomFor(item.from)||null}:{})});
     }

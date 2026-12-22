@@ -52,6 +52,9 @@ test('only a consenting recipient can see a live invite sender\'s hosted code af
   const sent=s.action(A,A,'send',target).body;const id=sent.invitations[0].id;
   assert.ok(!JSON.stringify(sent).includes('HOST123'));
   assert.equal(s.action(B,B,'accept',id).body.invitations[0].room,undefined);
+  s.post(A,A,{'x-hibiki-room-active':'1'});
+  assert.equal(s.post(B,B).body.invitations[0].hostReady,true);
+  s.post(A,A);
   assert.equal(s.action(B,B,'ready',id).body.invitations[0].room,null); // sender's latest test ping marked room inactive
   s.post(A,A,{'x-hibiki-room-active':'1'});
   assert.equal(s.post(B,B).body.invitations[0].room,'HOST123');
@@ -79,7 +82,7 @@ test('invitations reject forged or stale tab actions, cross-origin requests, and
   assert.equal(s.post(B,B).body.invitations,undefined);
 });
 
-function ui(path='/play/'){
+function ui(path='/play/',storage=new Map()){
   class El extends EventTarget {
     constructor(tag){super();this.tag=tag;this.children=[];this.textContent='';}
     append(...nodes){this.children.push(...nodes);}
@@ -89,11 +92,11 @@ function ui(path='/play/'){
   }
   const window=new EventTarget(),body=new El('body'),head=new El('head');
   const document={body,head,createElement:tag=>new El(tag)};
-  const requests=[],keys=[];
+  const requests=[],keys=[],navigations=[];
   window.addEventListener('lb-invite-request',e=>requests.push(e.detail));
   window.addEventListener('keydown',e=>keys.push(e.key));
   class Key extends Event{constructor(type,opts){super(type,opts);this.key=opts.key;this.keyCode=opts.keyCode;this.which=opts.which;}}
-  runInNewContext(readFileSync('relay/invites.js','utf8'),{window,document,location:{pathname:path},CustomEvent,KeyboardEvent:Key});
+  runInNewContext(readFileSync('relay/invites.js','utf8'),{window,document,location:{pathname:path,assign:url=>navigations.push(url)},sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},CustomEvent,KeyboardEvent:Key});
   const root=body.children[0];
   const event=(type,detail)=>window.dispatchEvent(new CustomEvent(type,{detail}));
   const nodes=(el)=>[el,...el.children.flatMap(nodes)];
@@ -101,7 +104,7 @@ function ui(path='/play/'){
   const click=label=>{const e=button(label);assert.ok(e,'missing '+label);assert.equal(e.disabled,false);e.onclick();};
   const update=detail=>event('lb-invite-update',{site:2,...detail});
   const view=detail=>event('lb-game-view',detail);
-  return {requests,keys,root,button,click,update,view};
+  return {requests,keys,root,button,click,update,view,navigations,storage};
 }
 test('invite notification remains visible even during play and chat; no save on accept or decline',()=>{
   const g=ui(),invite={id:'one',peer:'ゲスト A',incoming:true,state:'pending'};
@@ -116,25 +119,49 @@ test('invite notification remains visible even during play and chat; no save on 
   g.click('やっぱやらない');assert.equal(g.requests.at(-1).action,'decline');
   assert.deepEqual(g.keys,[]);
 });
-test('save invokes native pause only; readiness is sent only after the native title menu appears',()=>{
-  const g=ui(),invite={id:'one',peer:'ゲスト A',incoming:true,state:'accepted'};
-  g.view({inWorld:true,view:'play'});
+test('save waits for host, native completion and safe menu; joins the verified room once',()=>{
+  const g=ui(),invite={id:'one',peer:'ゲスト A',incoming:true,state:'accepted',hostReady:false};
+  let saved,joined,saveCount=0,joinCount=0;
+  const nativeInvite={canJoin:false,save:done=>{saved=done;saveCount++;return true;}};
+  g.view({inWorld:true,view:'play',nativeInvite});
   g.update({invitations:[invite]});g.click('保存して終了');
-  assert.deepEqual(g.keys,['Escape']);assert.equal(g.requests.length,0);
-  g.view({inWorld:true,view:'menu'});assert.equal(g.requests.length,0);
-  g.view({inWorld:false,view:'menu'});assert.equal(g.requests.length,0);
-  g.view({inWorld:false,view:'menu',onlineMenu:{kind:'title'}});
-  assert.equal(g.requests.at(-1).action,'ready');
+  assert.equal(saveCount,0);assert.equal(g.requests.length,0);
+  g.update({invitations:[{...invite,hostReady:true}]});assert.equal(saveCount,1);
+  g.view({inWorld:false,view:'menu',nativeInvite:{canJoin:false}});assert.equal(g.requests.length,0);
+  const joinAPI={canJoin:true,join:(code,done)=>{assert.equal(code,'HJKLMN2');joined=done;joinCount++;return true;}};
+  g.view({inWorld:false,view:'menu',nativeInvite:joinAPI});assert.equal(g.requests.length,0);
+  saved(true);assert.equal(g.requests.at(-1).action,'ready');
+  g.update({action:'ready',invitations:[{...invite,state:'ready',room:'HJKLMN2'}]});
+  assert.equal(joinCount,1);
+  g.update({invitations:[{...invite,state:'ready',room:'HJKLMN2'}]});assert.equal(joinCount,1);
+  g.view({inWorld:false,view:'menu',nativeInvite:{canJoin:false}});
+  joined(true);g.view({inWorld:true,view:'play',nativeInvite:{canJoin:false}});
+  assert.equal(g.requests.at(-1).action,'dismiss');
 });
-test('landing menu can invite and accept without game state or save',()=>{
-  const g=ui('/');
-  g.update({site:3});
-  g.click('一緒に遊ぶ（2人）');assert.equal(g.requests.at(-1).list,true);
-  g.update({site:3,peers:[{name:'ゲスト B',id:'public'}]});
-  g.click('招待');assert.equal(g.requests.at(-1).action,'send');
-  g.update({action:'send',invitations:[{id:'one',peer:'ゲスト A',incoming:true,state:'accepted'}]});
+test('failed save or declined invitation must never auto-join',()=>{
+  const g=ui(),invite={id:'one',peer:'ゲスト A',incoming:true,state:'accepted',hostReady:true};
+  let done;const nativeInvite={canJoin:false,save:fn=>{done=fn;return true;}};
+  g.view({inWorld:true,view:'play',nativeInvite});
+  g.update({invitations:[invite]});g.click('保存して終了');
+  done(false);assert.equal(g.requests.length,0);
+  assert.ok(g.button('保存して終了'));
+  g.click('やっぱやらない');assert.equal(g.requests.at(-1).action,'decline');
+  g.view({inWorld:false,view:'menu',nativeInvite:{canJoin:true,join:()=>assert.fail('must not auto join')}});
+  g.update({action:'decline',invitations:[{...invite,state:'declined'}]});
+  assert.equal(g.requests.length,1);
+});
+test('landing auto-opens the game only after consent and inherits the ready invitation',()=>{
+  const g=ui('/'),id='a'.repeat(32),invite={id,peer:'ゲスト A',incoming:true,state:'accepted',hostReady:true};
+  g.update({site:3});g.click('一緒に遊ぶ（2人）');assert.equal(g.requests.at(-1).list,true);
+  g.update({site:3,peers:[{name:'ゲスト B',id:'public'}]});g.click('招待');
+  g.update({action:'send',invitations:[invite]});
   g.click('保存して終了（保存不要）');assert.equal(g.requests.at(-1).action,'ready');
-  assert.deepEqual(g.keys,[]);
+  const ready={...invite,state:'ready',room:'HJKLMN2'};
+  g.update({action:'ready',invitations:[ready]});assert.deepEqual(g.navigations,['/play/']);
+  const game=ui('/play/',g.storage);let joins=0;
+  game.update({invitations:[ready]});assert.equal(joins,0);
+  game.view({inWorld:false,view:'menu',nativeInvite:{canJoin:true,join:(code,done)=>{assert.equal(code,ready.room);joins++;return true;}}});
+  assert.equal(joins,1);
 });
 test('opening the roster and sending requests reuse the online client, ordinary polls omit the list',async()=>{
   const s=setup();s.post(B,B);

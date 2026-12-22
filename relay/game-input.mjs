@@ -65,10 +65,103 @@ export function onlineMenuDetails(screen,client){
   return null;
 }
 
+// Exact u53 native GUI actions. The TeaVM thread callback is the completion
+// boundary for a potentially yielding action; never chain native calls in
+// a single JS runner or reload the page to "save".
+export function nativeInvitationControls(client){
+  const noWorld=()=>client.dv===null&&client.bP===null;
+  const safeMenu=()=>client.gG instanceof J$||client.gG instanceof W8||
+    client.gG instanceof Br6||client.gG instanceof AUI||
+    (client.gG instanceof AMX&&client.gG.ce$ instanceof AUI);
+  function native(fn,guard=()=>true){
+    return new Promise((resolve,reject)=>setTimeout(()=>{
+      try{if(!guard())throw Error('screen changed');$rt_startThread(fn,result=>result===undefined?resolve():reject(result));}
+      catch(error){reject(error);}
+    },0));
+  }
+  function button(screen,id,allowDisabled=false){
+    if(client.gG!==screen||!screen.bH?.f?.data)throw Error('screen changed');
+    const matches=screen.bH.f.data.slice(0,screen.bH.b).filter(b=>b&&b.cH===id&&b.e6&&(allowDisabled||b.cN));
+    if(matches.length!==1)throw Error('native button not available');
+    return matches[0];
+  }
+  function task(work,done){
+    if(client.lbInviteBusy)return false;
+    client.lbInviteBusy=true;
+    Promise.resolve().then(work).then(value=>{
+      client.lbInviteBusy=false;done(value);
+    },()=>{
+      client.lbInviteBusy=false;done(false);
+    });
+    return true;
+  }
+  return {
+    canJoin:noWorld()&&safeMenu(),
+    joinFailed:client.gG instanceof A9U||client.gG instanceof Is||client.gG instanceof AQy,
+    save(done){
+      if(!client.dv||!client.bP)return false;
+      const world=client.dv,player=client.bP;
+      const same=()=>client.dv===world&&client.bP===player;
+      return task(async()=>{
+        if(!same())return false;
+        if(!(client.gG instanceof A2Z)){
+          if(client.gG!==null){
+            const prior=client.gG;await native(()=>Gv6(client,null),()=>same()&&client.gG===prior);
+            if(!same()||client.gG!==null)return false;
+          }
+          await native(()=>Dhh(client),()=>same()&&client.gG===null); // the game's own pause action
+        }
+        if(!same()||!(client.gG instanceof A2Z))return false;
+        const screen=client.gG,quit=button(screen,1);
+        // ID 1 in E9n/F0G is return-to-menu / disconnect, not options.
+        await native(()=>F0G(screen,quit),()=>same()&&client.gG===screen);
+        return noWorld(); // EOD may still be showing the server-shutdown UI.
+      },done);
+    },
+    join(code,done){
+      if(!noWorld()||!safeMenu()||!/^([ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{7})$/.test(code))return false;
+      return task(async()=>{
+        if(!noWorld())return false;
+        let screen=client.gG;
+        if(screen instanceof J$){
+          const b=button(screen,2);await native(()=>CQr(screen,b),()=>noWorld()&&client.gG===screen);
+          screen=client.gG;if(!noWorld()||!(screen instanceof W8))return false;
+        }
+        if(screen instanceof W8){
+          const b=button(screen,4);await native(()=>DlR(screen,b),()=>noWorld()&&client.gG===screen);
+          screen=client.gG;if(!noWorld()||!(screen instanceof Br6))return false;
+        }
+        if(screen instanceof Br6){
+          const b=button(screen,2);await native(()=>DF_(screen,b),()=>noWorld()&&client.gG===screen);
+          screen=client.gG;if(!noWorld()||(!(screen instanceof AUI)&&!(screen instanceof AMX)))return false;
+        }
+        // The first-ever shared-world join inserts an informational screen.
+        // Continue the already-consented invitation through its only action,
+        // but only if its exact destination is the LAN code form.
+        if(screen instanceof AMX){
+          if(!(screen.ce$ instanceof AUI))return false;
+          const b=button(screen,0);await native(()=>FEw(screen,b),()=>noWorld()&&client.gG===screen);
+          screen=client.gG;
+        }
+        if(!(screen instanceof AUI)||!noWorld()||!(screen.bcE instanceof I3)||screen.bcE.DV<code.length)return false;
+        const field=screen.bcE;
+        await native(()=>DmE(field,$rt_str(code)),()=>noWorld()&&client.gG===screen);
+        if(client.gG!==screen||!noWorld()||$rt_ustr(field.e2)!==code)return false;
+        const b=button(screen,0,true);
+        // E8B creates the real join button disabled for an empty code. The
+        // native setter above validates the input; enable it just like CPC.
+        b.cN=1;
+        await native(()=>CGx(screen,b),()=>noWorld()&&client.gG===screen);
+        return client.gG instanceof BhC||!!(client.dv&&client.bP);
+      },done);
+    }
+  };
+}
+
 // Only the exact signed u53 build has these screen, world and text-field names.
 // Gv6 finishes initGui here, even when the game's screenChanged plugin is off.
 // This callback runs on screen changes, never on the render or server tick.
-export function screenChanged(client,detectOnlineMenu) {
+export function screenChanged(client,detectOnlineMenu,inviteControls) {
   if (typeof window === 'undefined') return;
   const screen = client.gG;
   const inWorld = !!(client.dv && client.bP);
@@ -83,6 +176,7 @@ export function screenChanged(client,detectOnlineMenu) {
     K2O = null;
   }
   const detail = {view,inWorld};
+  if(typeof inviteControls==='function')try{detail.nativeInvite=inviteControls(client);}catch{}
   if(!inWorld&&typeof detectOnlineMenu==='function')try{
     detail.onlineMenu=detectOnlineMenu(screen,client);
   }catch{} // A menu variant must never interfere with GUI or Japanese input.
@@ -136,7 +230,7 @@ export function inputScript(page) {
   // UTF-8 byte offset before l=HGf.bFB;b=a.gG; and before all terrain edits.
   const start = 639805, pos = 642971;
   const filter = '(' + installTouchFilter.toString() + ')();';
-  const hook = 'try{(' + screenChanged.toString() + ')(a,(' + onlineMenuDetails.toString() + '));}catch(lbError){console.warn("Chat UI",lbError);}';
+  const hook = 'try{(' + screenChanged.toString() + ')(a,(' + onlineMenuDetails.toString() + '),(' + nativeInvitationControls.toString() + '));}catch(lbError){console.warn("Chat UI",lbError);}';
   return 'new Blob([scriptBlob.slice(0,' + start + '),' + JSON.stringify(filter) +
     ',scriptBlob.slice(' + start + ',' + pos + '),' + JSON.stringify(hook) +
     ',scriptBlob.slice(' + pos + ')],{type:scriptBlob.type})';
